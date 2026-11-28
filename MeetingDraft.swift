@@ -10,31 +10,59 @@ enum MeetingDraft {
         let due: String?
     }
 
-    @Generable
-    enum Kind {
+    enum Kind: String {
         case decision
         case task
     }
 
-    @Generable
     struct Candidate {
         let kind: Kind
-        @Guide(description: "Zero-based source index from the transcript excerpt.")
         let sourceIndex: Int
-        @Guide(description: "Brief decision or actionable task, in the language in which it was stated.")
         let text: String
-        @Guide(description: "Exact contiguous quote from the indexed source that supports this item.")
         let evidence: String
-        @Guide(description: "Verbatim owner explicitly assigned in the evidence, or an empty string.")
         let owner: String
-        @Guide(description: "Verbatim due date or relative deadline explicitly stated in the evidence, or an empty string.")
         let due: String
+
+        init(kind: Kind, sourceIndex: Int, text: String, evidence: String, owner: String, due: String) {
+            self.kind = kind
+            self.sourceIndex = sourceIndex
+            self.text = text
+            self.evidence = evidence
+            self.owner = owner
+            self.due = due
+        }
+
+        init?(_ content: GeneratedContent) {
+            guard let raw = try? content.value(String.self, forProperty: "kind"), let kind = Kind(rawValue: raw),
+                  let index = try? content.value(Int.self, forProperty: "sourceIndex") else { return nil }
+            self.init(kind: kind, sourceIndex: index,
+                      text: (try? content.value(String.self, forProperty: "text")) ?? "",
+                      evidence: (try? content.value(String.self, forProperty: "evidence")) ?? "",
+                      owner: (try? content.value(String.self, forProperty: "owner")) ?? "",
+                      due: (try? content.value(String.self, forProperty: "due")) ?? "")
+        }
     }
 
-    @Generable
-    struct Extraction {
-        @Guide(description: "Explicit decisions and commitments. Return an empty list if there are none.")
-        let items: [Candidate]
+    // Built at runtime instead of with @Generable so the app compiles with the
+    // Command Line Tools alone, which do not ship the FoundationModels macro plugin.
+    static func extractionSchema() throws -> GenerationSchema {
+        func string(_ name: String, _ description: String) -> DynamicGenerationSchema.Property {
+            .init(name: name, description: description, schema: DynamicGenerationSchema(type: String.self))
+        }
+        let candidate = DynamicGenerationSchema(name: "Candidate", properties: [
+            .init(name: "kind", schema: DynamicGenerationSchema(name: "Kind", anyOf: ["decision", "task"])),
+            .init(name: "sourceIndex", description: "Zero-based source index from the transcript excerpt.",
+                  schema: DynamicGenerationSchema(type: Int.self)),
+            string("text", "Brief decision or actionable task, in the language in which it was stated."),
+            string("evidence", "Exact contiguous quote from the indexed source that supports this item."),
+            string("owner", "Verbatim owner explicitly assigned in the evidence, or an empty string."),
+            string("due", "Verbatim due date or relative deadline explicitly stated in the evidence, or an empty string."),
+        ])
+        let extraction = DynamicGenerationSchema(name: "Extraction", properties: [
+            .init(name: "items", description: "Explicit decisions and commitments. Return an empty list if there are none.",
+                  schema: DynamicGenerationSchema(arrayOf: DynamicGenerationSchema(referenceTo: "Candidate"))),
+        ])
+        return try GenerationSchema(root: extraction, dependencies: [candidate])
     }
 
     static let empty = render([])
@@ -114,8 +142,9 @@ enum MeetingDraft {
         let source = segments.enumerated().map { "[\($0.offset)] \($0.element.text)" }.joined(separator: "\n")
         do {
             let result = try await session.respond(to: "Meeting transcript excerpt:\n" + source,
-                                                   generating: Extraction.self)
-            return result.content.items.compactMap { grounded($0, in: segments) }
+                                                   schema: try extractionSchema())
+            let items = try result.content.value([GeneratedContent].self, forProperty: "items")
+            return items.compactMap(Candidate.init).compactMap { grounded($0, in: segments) }
         } catch {
             return nil
         }

@@ -1140,6 +1140,7 @@ if CommandLine.arguments.dropFirst() == ["--check"] {
     precondition(PersonalVocabulary.suggestions(before: "Haz the ploy y revisa pool request.",
                                                 after: "Haz deploy y revisa pull request.",
                                                 existing: []) == ["deploy", "pull"])
+    _ = try MeetingDraft.extractionSchema()
     try MeetingMCP.check()
     print("Limpieza de texto y acceso de reuniones verificados")
 } else if CommandLine.arguments.dropFirst() == ["--draft-test"] {
