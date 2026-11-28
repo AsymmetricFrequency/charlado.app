@@ -45,6 +45,11 @@ struct Destination {
         let pid = app.processIdentifier
         let bundleID = app.bundleIdentifier ?? "desconocida"
         let appElement = AXUIElementCreateApplication(pid)
+        // Chromium exposes web editor accessibility after manual accessibility is enabled.
+        if ["com.google.Chrome", "com.google.Chrome.beta", "com.microsoft.edgemac",
+            "com.brave.Browser", "company.thebrowser.Browser"].contains(bundleID) {
+            AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
         let focused = element(attribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
                               belongingTo: pid)
             ?? element(attribute(appElement, kAXFocusedUIElementAttribute), belongingTo: pid)
