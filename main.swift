@@ -408,6 +408,24 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     @objc private func openSetup() {
         if setupWindow == nil {
+            buildSetupWindow()
+        }
+        if session == nil { refreshSetup() }
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Store screenshots: the real setup window in its ready state, without touching permissions.
+    func readySetupWindow(status: String, test: String) -> NSWindow? {
+        buildSetupWindow()
+        setupStatus.stringValue = status
+        fnStatus.stringValue = "Fn: listo"
+        testResult.stringValue = test
+        return setupWindow
+    }
+
+    private func buildSetupWindow() {
+        do {
             let title = NSTextField(labelWithString: "Charlado")
             title.font = .systemFont(ofSize: 38, weight: .heavy)
             title.textColor = CharladoMark.ink
@@ -493,9 +511,6 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             window.center()
             setupWindow = window
         }
-        if session == nil { refreshSetup() }
-        NSApp.activate(ignoringOtherApps: true)
-        setupWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func hideSetup() {
@@ -1169,6 +1184,9 @@ if CommandLine.arguments.dropFirst() == ["--check"] {
         exit(0)
     }
     dispatchMain()
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--store-screenshots" {
+    try StoreScreenshots.render(to: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true),
+                                setup: { Dictation().readySetupWindow(status: $0, test: $1) })
 } else if CommandLine.arguments.dropFirst() == ["--mcp"] {
     MeetingMCP.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--iconset" {

@@ -18,6 +18,7 @@ targets:
       - path: ../MeetingMCP.swift
       - path: ../CallAudio.swift
       - path: ../MeetingDraft.swift
+      - path: ../StoreScreenshots.swift
       - path: container-migration.plist
         buildPhase: resources
       - path: build/Assets.xcassets
@@ -31,5 +32,5 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: APPSTORE
-        MARKETING_VERSION: 0.9.0
-        CURRENT_PROJECT_VERSION: 20
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 21

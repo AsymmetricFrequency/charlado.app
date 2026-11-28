@@ -16,7 +16,7 @@ rm -rf "$build"
 mkdir -p "$build/Charlado.iconset" "$build/Assets.xcassets/AppIcon.appiconset"
 
 # Self-check and icon generation use a plain host build.
-MACOSX_DEPLOYMENT_TARGET=26.0 swiftc -swift-version 5 -O -D APPSTORE "$source_dir"/{main,Appearance,Features,MeetingMCP,CallAudio,MeetingDraft}.swift \
+MACOSX_DEPLOYMENT_TARGET=26.0 swiftc -swift-version 5 -O -D APPSTORE "$source_dir"/{main,Appearance,Features,MeetingMCP,CallAudio,MeetingDraft,StoreScreenshots}.swift \
     -o "$build/charlado-host"
 "$build/charlado-host" --check
 "$build/charlado-host" --iconset "$build/Charlado.iconset"

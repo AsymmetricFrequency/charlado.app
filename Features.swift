@@ -8,7 +8,8 @@ struct TranscriptSegment: Codable {
 }
 
 enum CharladoFiles {
-    static let root = URL.applicationSupportDirectory.appending(path: "Charlado", directoryHint: .isDirectory)
+    static let root = ProcessInfo.processInfo.environment["CHARLADO_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? URL.applicationSupportDirectory.appending(path: "Charlado", directoryHint: .isDirectory)
     static let meetings = root.appending(path: "Meetings", directoryHint: .isDirectory)
     static let shared = root.appending(path: "Shared Meetings", directoryHint: .isDirectory)
     static let model = root.appending(path: "Models/ggml-base-q5_1.bin")
