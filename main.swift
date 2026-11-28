@@ -127,6 +127,15 @@ enum DictationLanguage: String, CaseIterable {
     case english = "en"
     case mixed = "mixed"
 
+    /// The App Store build is sandboxed and cannot run whisper-cli, so mixed mode stays out of it.
+    static var available: [DictationLanguage] {
+        #if APPSTORE
+        return [.spanish, .english]
+        #else
+        return allCases
+        #endif
+    }
+
     var title: String {
         switch self {
         case .spanish: return "Español"
@@ -286,10 +295,11 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private var meterTimer: Timer?
     private lazy var meetingButton = NSButton(title: "Iniciar reunión", target: self, action: #selector(toggleMeeting))
     private var language = UserDefaults.standard.string(forKey: "dictationLanguage")
-        .flatMap(DictationLanguage.init(rawValue:)) ?? .spanish
+        .flatMap(DictationLanguage.init(rawValue:))
+        .flatMap { DictationLanguage.available.contains($0) ? $0 : nil } ?? .spanish
     private lazy var languagePicker: NSPopUpButton = {
         let picker = NSPopUpButton()
-        picker.addItems(withTitles: DictationLanguage.allCases.map(\.title))
+        picker.addItems(withTitles: DictationLanguage.available.map(\.title))
         picker.selectItem(withTitle: language.title)
         picker.target = self
         picker.action = #selector(changeLanguage)
@@ -678,7 +688,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     @objc private func changeLanguage() {
         guard session == nil, !preparingSpeech else { return }
-        let selected = DictationLanguage.allCases[languagePicker.indexOfSelectedItem]
+        let selected = DictationLanguage.available[languagePicker.indexOfSelectedItem]
         guard selected != language else { return }
         language = selected
         UserDefaults.standard.set(selected.rawValue, forKey: "dictationLanguage")

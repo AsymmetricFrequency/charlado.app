@@ -134,9 +134,13 @@ enum PersonalVocabulary {
 
 enum MixedSpeech {
     static var executable: URL? {
-        ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"]
+        #if APPSTORE
+        return nil
+        #else
+        return ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
             .map { URL(fileURLWithPath: $0) }
+        #endif
     }
 
     static var isReady: Bool {
@@ -169,6 +173,9 @@ enum MixedSpeech {
     }
 
     private static func run(_ executable: URL, _ arguments: [String]) throws {
+        #if APPSTORE
+        throw CocoaError(.featureUnsupported)
+        #else
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -179,6 +186,7 @@ enum MixedSpeech {
         guard process.terminationStatus == 0 else {
             throw NSError(domain: "Charlado.\(executable.lastPathComponent)", code: Int(process.terminationStatus))
         }
+        #endif
     }
 
     private struct Output: Decodable {

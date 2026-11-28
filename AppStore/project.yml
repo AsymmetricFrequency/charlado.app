@@ -1,0 +1,35 @@
+name: Charlado
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 284343FDRW
+    SWIFT_VERSION: "5.0"
+targets:
+  Charlado:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../main.swift
+      - path: ../Appearance.swift
+      - path: ../Features.swift
+      - path: ../MeetingMCP.swift
+      - path: ../CallAudio.swift
+      - path: ../MeetingDraft.swift
+      - path: container-migration.plist
+        buildPhase: resources
+      - path: build/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: Charlado
+        PRODUCT_BUNDLE_IDENTIFIER: com.asymmetricfrequency.charlado
+        INFOPLIST_FILE: ../Info.plist
+        CODE_SIGN_ENTITLEMENTS: Charlado.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: APPSTORE
+        MARKETING_VERSION: 0.9.0
+        CURRENT_PROJECT_VERSION: 20
