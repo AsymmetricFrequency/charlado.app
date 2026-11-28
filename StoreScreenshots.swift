@@ -19,14 +19,15 @@ enum StoreScreenshots {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try sampleMeeting().save(in: CharladoFiles.meetings)
 
-        guard let setupWindow = setup("Listo en Español. Mantén Fn para dictar",
-                                      "Mañana revisamos el proyecto a las tres.") else {
+        guard let setupWindow = setup(L("Listo en Español. Mantén Fn para dictar", "Ready. Hold Fn to dictate"),
+                                      L("Mañana revisamos el proyecto a las tres.",
+                                        "Tomorrow we review the project at three.")) else {
             throw CocoaError(.fileWriteUnknown)
         }
         let setupImage = try capture(setupWindow)
         let library = MeetingLibrary()
         library.open()
-        guard let libraryWindow = NSApp.windows.first(where: { $0.title == "Reuniones · Charlado" }) else {
+        guard let libraryWindow = NSApp.windows.first(where: { $0.title == L("Reuniones · Charlado", "Meetings · Charlado") }) else {
             throw CocoaError(.fileWriteUnknown)
         }
         libraryWindow.setContentSize(NSSize(width: 760, height: 700))
@@ -55,7 +56,8 @@ enum StoreScreenshots {
              setupImage)
         ]
         for (name, spanish, english, image) in shots {
-            for (language, caption) in [("es", spanish), ("en", english)] {
+            // One pass per UI language: run again with `-AppleLanguages "(en)"` for the English set.
+            for (language, caption) in [("es", spanish), ("en", english)] where (language == "es") == UILanguage.isSpanish {
                 let picture = image ?? dictationScene(language: language)
                 try write(compose(caption, picture), to: directory.appending(path: "\(language)-\(name).png"))
             }
@@ -66,18 +68,18 @@ enum StoreScreenshots {
 
     private static func sampleMeeting() -> MeetingNote {
         let lines: [(Double, String, String?)] = [
-            (12, "Buenos días. Revisemos el lanzamiento de la versión para Mac.", "Ana"),
-            (48, "Acordamos publicar primero la beta con el dictado en español e inglés.", "Luis"),
-            (95, "Ana se encarga de enviar el informe de pruebas para el jueves.", "Ana"),
+            (12, L("Buenos días. Revisemos el lanzamiento de la versión para Mac.", "Good morning. Let's review the Mac launch."), "Ana"),
+            (48, L("Acordamos publicar primero la beta con el dictado en español e inglés.", "We agreed to ship the beta first, with Spanish and English dictation."), "Luis"),
+            (95, L("Ana se encarga de enviar el informe de pruebas para el jueves.", "Ana will send the test report by Thursday."), "Ana"),
             (141, "We agreed to update the launch checklist by Friday.", "Maya"),
-            (188, "Tarea: revisar los textos de la ficha en los dos idiomas.", "Luis")
+            (188, L("Tarea: revisar los textos de la ficha en los dos idiomas.", "Task: review the store texts in both languages."), "Luis")
         ]
         var note = MeetingNote(id: UUID(), date: Date(timeIntervalSince1970: 1_795_000_000),
-                               title: "Lanzamiento de Charlado para Mac", language: "Español",
+                               title: L("Lanzamiento de Charlado para Mac", "Charlado Mac launch"), language: L("Español", "English"),
                                markers: [48, 95],
                                segments: lines.map { TranscriptSegment(seconds: $0.0, text: $0.1, source: $0.2) },
-                               notes: "Beta primero. Informe el jueves. Checklist el viernes.")
-        note.draft = "- Decisión (00:48): publicar primero la beta.\n- Tarea (01:35): Ana envía el informe de pruebas."
+                               notes: L("Beta primero. Informe el jueves. Checklist el viernes.", "Beta first. Report on Thursday. Checklist on Friday."))
+        note.draft = L("- Decisión (00:48): publicar primero la beta.\n- Tarea (01:35): Ana envía el informe de pruebas.", "- Decision (00:48): ship the beta first.\n- Task (01:35): Ana sends the test report.")
         return note
     }
 

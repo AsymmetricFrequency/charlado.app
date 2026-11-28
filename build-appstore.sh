@@ -13,6 +13,7 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 
 rm -rf "$build"
+"$store/fetch-whisper.sh"
 mkdir -p "$build/Charlado.iconset" "$build/Assets.xcassets/AppIcon.appiconset"
 
 # Self-check and icon generation use a plain host build.

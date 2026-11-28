@@ -2,6 +2,8 @@
 
 Dictado local en español e inglés para macOS. Mantén pulsada **Fn (🌐)**, habla y suelta la tecla para pegar el texto donde está el cursor. Charlado vive en la barra de menú y muestra un pequeño indicador mientras graba y transcribe.
 
+También está en la **Mac App Store**, gratis y con App Sandbox. Web, soporte y privacidad: https://asymmetricfrequency.github.io/charlado.app/
+
 ## Instalación desde el código
 
 Necesitas macOS 26 o posterior y las herramientas de Xcode con el SDK de macOS 26.
@@ -43,6 +45,10 @@ La transcripción se realiza en el Mac con el modelo de Apple. Charlado usa arch
 ## Desarrollo
 
 `./build.sh /ruta/Charlado.app` permite compilar en una ubicación distinta e incluye una comprobación de limpieza de texto. Para usar una identidad de firma propia, establece `CHARLADO_SIGN_IDENTITY` al ejecutar el script. macOS puede volver a solicitar permisos después de reemplazar una compilación con firma ad hoc.
+
+### Versión de la Mac App Store
+
+`./build-appstore.sh` genera la build sandboxeada (flag `APPSTORE`) con xcodegen y la firma para la tienda; `--upload` además la valida y la sube a App Store Connect (necesita `~/.appstoreconnect/config.env`). El modo mixto de esa build usa whisper.cpp embebido y el modelo dentro del paquete: `AppStore/fetch-whisper.sh` los descarga y verifica por SHA-256 en `AppStore/vendor/` (fuera de git). Las capturas de la tienda salen de `CHARLADO_DATA_DIR=<carpeta vacía> Charlado --store-screenshots <destino>` (añade `-AppleLanguages "(en)"` para las de inglés). La web pública vive en `docs/` (GitHub Pages).
 
 ## Licencia
 

@@ -1,5 +1,8 @@
 import AppKit
 
+enum UILanguage { static let isSpanish = Locale.preferredLanguages.first?.hasPrefix("es") ?? true }
+func L(_ spanish: String, _ english: String) -> String { UILanguage.isSpanish ? spanish : english }
+
 enum CharladoMark {
     static let accent = NSColor(srgbRed: 1, green: 0.81, blue: 0.29, alpha: 1)
     static let ink = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.08, alpha: 1)
@@ -93,9 +96,9 @@ final class DictationIndicator {
         symbol.contentTintColor = CharladoMark.accent
         symbol.frame = NSRect(x: 296, y: 20, width: 23, height: 23)
         meter.frame = NSRect(x: 214, y: 20, width: 22, height: 22)
-        for (index, item) in [(pauseButton, pauseAction, "Pausar reunión", "pause.fill"),
-                              (markerButton, markerAction, "Marcar momento", "bookmark"),
-                              (stopButton, stopAction, "Terminar reunión", "stop.fill")].enumerated() {
+        for (index, item) in [(pauseButton, pauseAction, L("Pausar reunión", "Pause meeting"), "pause.fill"),
+                              (markerButton, markerAction, L("Marcar momento", "Mark moment"), "bookmark"),
+                              (stopButton, stopAction, L("Terminar reunión", "End meeting"), "stop.fill")].enumerated() {
             let (button, action, label, image) = item
             button.image = NSImage(systemSymbolName: image, accessibilityDescription: label)
             button.target = target
@@ -116,10 +119,10 @@ final class DictationIndicator {
         for button in [pauseButton, markerButton, stopButton] { button.isHidden = true }
         meter.isHidden = processing
         symbol.isHidden = !processing
-        title.stringValue = processing ? "Preparando texto" : "Tomando nota"
-        detail.stringValue = processing ? "Transcripción local" :
-            (test ? "Prueba de micrófono" : (fallback ? "Suelta el atajo para terminar" : "Suelta Fn para terminar"))
-        symbol.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Procesando")
+        title.stringValue = processing ? L("Preparando texto", "Preparing text") : L("Tomando nota", "Listening")
+        detail.stringValue = processing ? L("Transcripción local", "Local transcription") :
+            (test ? L("Prueba de micrófono", "Microphone test") : (fallback ? L("Suelta el atajo para terminar", "Release the shortcut to finish") : L("Suelta Fn para terminar", "Release Fn to finish")))
+        symbol.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: L("Procesando", "Processing"))
         reveal()
     }
 
@@ -128,7 +131,7 @@ final class DictationIndicator {
         self.detail.stringValue = detail
         panel.ignoresMouseEvents = false
         for button in [pauseButton, markerButton, stopButton] { button.isHidden = false }
-        let label = paused ? "Reanudar reunión" : "Pausar reunión"
+        let label = paused ? L("Reanudar reunión", "Resume meeting") : L("Pausar reunión", "Pause meeting")
         pauseButton.image = NSImage(systemSymbolName: paused ? "play.fill" : "pause.fill",
                                     accessibilityDescription: label)
         pauseButton.toolTip = label

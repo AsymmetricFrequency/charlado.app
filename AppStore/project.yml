@@ -19,9 +19,22 @@ targets:
       - path: ../CallAudio.swift
       - path: ../MeetingDraft.swift
       - path: ../StoreScreenshots.swift
+      - path: ../EmbeddedWhisper.swift
+      - path: vendor/ggml-base-q5_1.bin
+        buildPhase: resources
+      - path: ../Localization/es.lproj
+        buildPhase: resources
+        type: folder
+      - path: ../Localization/en.lproj
+        buildPhase: resources
+        type: folder
       - path: container-migration.plist
         buildPhase: resources
       - path: build/Assets.xcassets
+    dependencies:
+      - framework: vendor/whisper.xcframework
+        embed: true
+        codeSign: true
     settings:
       base:
         PRODUCT_NAME: Charlado
@@ -32,5 +45,5 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: APPSTORE
-        MARKETING_VERSION: 1.0.0
-        CURRENT_PROJECT_VERSION: 21
+        MARKETING_VERSION: 1.0.1
+        CURRENT_PROJECT_VERSION: 22

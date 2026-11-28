@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Captura tu voz mientras mantienes pulsado el atajo de dictado o grabas una reunión.";
+"NSSpeechRecognitionUsageDescription" = "Convierte tu voz en texto en este Mac, sin enviarla a ningún servidor.";

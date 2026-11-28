@@ -171,10 +171,12 @@ enum MeetingDraft {
     private static func render(_ points: [Point]) -> String {
         func section(_ kind: Kind) -> String {
             let lines = points.filter { $0.kind == kind }.map {
-                "- **\($0.minute)** \($0.text)\n  Responsable: \($0.owner ?? "Sin asignar") · Fecha: \($0.due ?? "Sin fecha")"
+                "- **\($0.minute)** \($0.text)\n  " +
+                    L("Responsable: \($0.owner ?? "Sin asignar") · Fecha: \($0.due ?? "Sin fecha")",
+                      "Owner: \($0.owner ?? "Unassigned") · Due: \($0.due ?? "No date")")
             }
-            return lines.isEmpty ? "Sin puntos detectados." : lines.joined(separator: "\n\n")
+            return lines.isEmpty ? L("Sin puntos detectados.", "No items detected.") : lines.joined(separator: "\n\n")
         }
-        return "### Decisiones\n\n" + section(.decision) + "\n\n### Tareas\n\n" + section(.task)
+        return L("### Decisiones\n\n", "### Decisions\n\n") + section(.decision) + L("\n\n### Tareas\n\n", "\n\n### Tasks\n\n") + section(.task)
     }
 }

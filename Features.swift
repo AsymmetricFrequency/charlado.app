@@ -90,10 +90,10 @@ enum PersonalVocabulary {
         let suggestions = suggestions(before: before, after: after, existing: terms)
         guard !suggestions.isEmpty, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Añadir al vocabulario"
-        alert.informativeText = "Charlado puede usar los términos seleccionados como ayuda en futuros dictados mixtos."
-        alert.addButton(withTitle: "Añadir seleccionados")
-        alert.addButton(withTitle: "Ahora no")
+        alert.messageText = L("Añadir al vocabulario", "Add to vocabulary")
+        alert.informativeText = L("Charlado puede usar los términos seleccionados como ayuda en futuros dictados mixtos.", "Charlado can use the selected terms to help future mixed dictations.")
+        alert.addButton(withTitle: L("Añadir seleccionados", "Add selected"))
+        alert.addButton(withTitle: L("Ahora no", "Not now"))
         let choices = suggestions.map { term in
             let button = NSButton(checkboxWithTitle: term, target: nil, action: nil)
             button.state = .on
@@ -145,10 +145,19 @@ enum MixedSpeech {
     }
 
     static var isReady: Bool {
-        executable != nil && FileManager.default.isReadableFile(atPath: CharladoFiles.model.path)
+        #if APPSTORE && canImport(whisper)
+        return EmbeddedWhisper.model != nil
+        #else
+        return executable != nil && FileManager.default.isReadableFile(atPath: CharladoFiles.model.path)
+        #endif
     }
 
     static func transcribe(_ audio: URL, terms: [String]) async throws -> [TranscriptSegment] {
+        #if APPSTORE && canImport(whisper)
+        return try await Task.detached(priority: .userInitiated) {
+            try EmbeddedWhisper.transcribe(audio, terms: terms)
+        }.value
+        #else
         guard let executable, isReady else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -171,6 +180,7 @@ enum MixedSpeech {
             let text = clean($0.text)
             return text.isEmpty ? nil : TranscriptSegment(seconds: $0.offsets.from / 1000, text: text)
         }
+        #endif
     }
 
     private static func run(_ executable: URL, _ arguments: [String]) throws {
@@ -222,21 +232,21 @@ struct MeetingNote: Codable {
     var markdown: String {
         let points = markers.map { "- \(Self.timestamp($0))" }.joined(separator: "\n")
         let warning = captureWarning.map { "\n> \($0)\n" } ?? ""
-        let draftSection = draft.map { "## Borrador de la reunión\n\n" + $0 + "\n\n" } ?? ""
+        let draftSection = draft.map { L("## Borrador de la reunión\n\n", "## Meeting draft\n\n") + $0 + "\n\n" } ?? ""
         return """
         # \(title)
 
         \(date.formatted(date: .abbreviated, time: .shortened)) · \(language)
         \(warning)
-        \(draftSection)## Notas de la reunión
+        \(draftSection)## \(L("Notas de la reunión", "Meeting notes"))
 
         \(notes)
 
-        ## Momentos marcados
+        ## \(L("Momentos marcados", "Marked moments"))
 
         \(points)
 
-        ## Transcripción
+        ## \(L("Transcripción", "Transcript"))
 
         \(transcriptText)
         """
@@ -309,6 +319,31 @@ enum MeetingSearch {
     }
 }
 
+/// Shows the transcript's Markdown markers (**00:12** **Ana:**) as bold text with the asterisks hidden.
+/// The underlying string keeps the markers, so search ranges and edits stay in sync with the saved note.
+final class TranscriptStyler: NSObject, NSTextStorageDelegate {
+    private static let bold = try! NSRegularExpression(pattern: #"\*\*([^*\n]+)\*\*"#)
+    private let font: NSFont
+
+    init(font: NSFont) { self.font = font }
+
+    func textStorage(_ storage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        let whole = NSRange(location: 0, length: storage.length)
+        storage.addAttributes([.font: font, .foregroundColor: NSColor.labelColor], range: whole)
+        let hidden: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 0.1),
+                                                     .foregroundColor: NSColor.clear]
+        let strong = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+        for match in Self.bold.matches(in: storage.string, range: whole) {
+            let inner = match.range(at: 1)
+            storage.addAttributes(hidden, range: NSRange(location: match.range.location, length: 2))
+            storage.addAttributes(hidden, range: NSRange(location: NSMaxRange(inner), length: 2))
+            storage.addAttribute(.font, value: strong, range: inner)
+        }
+    }
+}
+
 final class MeetingLibrary: NSObject {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 690, height: 640),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -317,7 +352,7 @@ final class MeetingLibrary: NSObject {
     private let results = NSPopUpButton()
     private let resultCount = NSTextField(labelWithString: "")
     private let resultRow = NSStackView()
-    private lazy var jump = NSButton(title: "Ir al fragmento", target: self, action: #selector(jumpToResult))
+    private lazy var jump = NSButton(title: L("Ir al fragmento", "Go to passage"), target: self, action: #selector(jumpToResult))
     private var hits: [MeetingSearchHit] = []
     private let titleField = NSTextField(string: "")
     private let notesField = NSTextField(string: "")
@@ -325,19 +360,20 @@ final class MeetingLibrary: NSObject {
     private let message = NSTextField(wrappingLabelWithString: "")
     private let accessStatus = NSTextField(labelWithString: "")
     private var selectionActions: [NSButton] = []
-    private lazy var share = NSButton(title: "Compartir con MCP", target: self, action: #selector(toggleShare))
+    private lazy var share = NSButton(title: L("Compartir con MCP", "Share with MCP"), target: self, action: #selector(toggleShare))
     private var entries: [MeetingNote] = []
+    private let transcriptStyler = TranscriptStyler(font: .systemFont(ofSize: 14))
 
     override init() {
         super.init()
-        window.title = "Reuniones · Charlado"
+        window.title = L("Reuniones · Charlado", "Meetings · Charlado")
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 630, height: 580)
         window.appearance = NSAppearance(named: .aqua)
         window.backgroundColor = CharladoMark.paper
-        let heading = NSTextField(labelWithString: "Reuniones")
+        let heading = NSTextField(labelWithString: L("Reuniones", "Meetings"))
         heading.font = .systemFont(ofSize: 30, weight: .heavy)
-        let access = NSButton(title: "Configurar MCP…", target: self, action: #selector(showConnections))
+        let access = NSButton(title: L("Configurar MCP…", "Set up MCP…"), target: self, action: #selector(showConnections))
         let header = NSStackView(views: [heading, NSView(), access])
         header.alignment = .centerY
         accessStatus.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
@@ -346,13 +382,13 @@ final class MeetingLibrary: NSObject {
         message.textColor = .secondaryLabelColor
         picker.target = self
         picker.action = #selector(selectMeeting)
-        picker.setAccessibilityLabel("Reunión seleccionada")
-        search.placeholderString = "Buscar una frase en todas las reuniones"
-        search.setAccessibilityLabel("Buscar en todas las reuniones")
+        picker.setAccessibilityLabel(L("Reunión seleccionada", "Selected meeting"))
+        search.placeholderString = L("Buscar una frase en todas las reuniones", "Search a phrase across all meetings")
+        search.setAccessibilityLabel(L("Buscar en todas las reuniones", "Search all meetings"))
         search.sendsSearchStringImmediately = true
         search.target = self
         search.action = #selector(updateSearch)
-        results.setAccessibilityLabel("Resultados de búsqueda")
+        results.setAccessibilityLabel(L("Resultados de búsqueda", "Search results"))
         results.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         resultCount.font = .systemFont(ofSize: 12)
         resultCount.textColor = .secondaryLabelColor
@@ -360,14 +396,15 @@ final class MeetingLibrary: NSObject {
         resultRow.spacing = 8
         for view in [results, jump, resultCount] { resultRow.addArrangedSubview(view) }
         resultRow.isHidden = true
-        titleField.placeholderString = "Título de la reunión"
-        titleField.setAccessibilityLabel("Título de la reunión")
-        notesField.placeholderString = "Decisiones, tareas y preguntas abiertas"
-        notesField.setAccessibilityLabel("Notas de la reunión")
+        titleField.placeholderString = L("Título de la reunión", "Meeting title")
+        titleField.setAccessibilityLabel(L("Título de la reunión", "Meeting title"))
+        notesField.placeholderString = L("Decisiones, tareas y preguntas abiertas", "Decisions, tasks and open questions")
+        notesField.setAccessibilityLabel(L("Notas de la reunión", "Meeting notes"))
         transcript.isEditable = false
         transcript.isRichText = false
-        transcript.setAccessibilityLabel("Transcripción editable")
+        transcript.setAccessibilityLabel(L("Transcripción editable", "Editable transcript"))
         transcript.font = .systemFont(ofSize: 14)
+        transcript.textStorage?.delegate = transcriptStyler
         transcript.textContainerInset = NSSize(width: 10, height: 10)
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -377,10 +414,10 @@ final class MeetingLibrary: NSObject {
         transcript.autoresizingMask = [.width]
         transcript.textContainer?.widthTracksTextView = true
         selectionActions = [
-            NSButton(title: "Decisiones y tareas…", target: self, action: #selector(showDraft)),
-            NSButton(title: "Guardar cambios", target: self, action: #selector(save)),
-            NSButton(title: "Copiar para IA", target: self, action: #selector(copyMeeting)),
-            NSButton(title: "Exportar Markdown", target: self, action: #selector(exportMarkdown))
+            NSButton(title: L("Decisiones y tareas…", "Decisions and tasks…"), target: self, action: #selector(showDraft)),
+            NSButton(title: L("Guardar cambios", "Save changes"), target: self, action: #selector(save)),
+            NSButton(title: L("Copiar para IA", "Copy for AI"), target: self, action: #selector(copyMeeting)),
+            NSButton(title: L("Exportar Markdown", "Export Markdown"), target: self, action: #selector(exportMarkdown))
         ]
         let actions = NSStackView(views: selectionActions)
         actions.spacing = 8
@@ -435,15 +472,15 @@ final class MeetingLibrary: NSObject {
         hits = Array(matches.prefix(100))
         results.removeAllItems()
         results.addItems(withTitles: hits.enumerated().map { index, hit in
-            "\(index + 1). \(hit.minute ?? "Sin minuto") · \(hit.title) · \(hit.preview)"
+            "\(index + 1). \(hit.minute ?? L("Sin minuto", "No time")) · \(hit.title) · \(hit.preview)"
         })
         results.isHidden = hits.isEmpty
         jump.isHidden = hits.isEmpty
         switch matches.count {
-        case 0: resultCount.stringValue = "Sin coincidencias"
-        case 1: resultCount.stringValue = "1 coincidencia"
-        case 2...100: resultCount.stringValue = "\(matches.count) coincidencias"
-        default: resultCount.stringValue = "100 de \(matches.count)"
+        case 0: resultCount.stringValue = L("Sin coincidencias", "No matches")
+        case 1: resultCount.stringValue = L("1 coincidencia", "1 match")
+        case 2...100: resultCount.stringValue = L("\(matches.count) coincidencias", "\(matches.count) matches")
+        default: resultCount.stringValue = L("100 de \(matches.count)", "100 of \(matches.count)")
         }
     }
 
@@ -454,7 +491,7 @@ final class MeetingLibrary: NSObject {
         if let selected, let edited,
            edited.title != selected.title || edited.notes != selected.notes ||
                edited.transcriptText != selected.transcriptText {
-            message.stringValue = "Guarda los cambios antes de abrir un resultado de búsqueda."
+            message.stringValue = L("Guarda los cambios antes de abrir un resultado de búsqueda.", "Save your changes before opening a search result.")
             return
         }
         picker.selectItem(at: index)
@@ -462,7 +499,7 @@ final class MeetingLibrary: NSObject {
         window.makeFirstResponder(transcript)
         transcript.setSelectedRange(hit.range)
         transcript.scrollRangeToVisible(hit.range)
-        message.stringValue = hit.minute.map { "Fragmento en \($0)" } ?? "Fragmento sin marca de tiempo"
+        message.stringValue = hit.minute.map { L("Fragmento en \($0)", "Passage at \($0)") } ?? L("Fragmento sin marca de tiempo", "Passage without a timestamp")
     }
 
     private var selected: MeetingNote? {
@@ -487,16 +524,16 @@ final class MeetingLibrary: NSObject {
         titleField.stringValue = selected?.title ?? ""
         notesField.stringValue = selected?.notes ?? ""
         transcript.isEditable = selected != nil
-        transcript.string = selected?.transcriptText ?? "Aún no hay reuniones. Inicia una desde la barra de menú."
+        transcript.string = selected?.transcriptText ?? L("Aún no hay reuniones. Inicia una desde la barra de menú.", "No meetings yet. Start one from the menu bar.")
         let shared = selected.map(isShared) == true
-        share.title = shared ? "Retirar acceso MCP" : "Compartir con MCP"
-        accessStatus.stringValue = selected == nil ? "SIN REUNIONES" :
-            (shared ? "ACCESO MCP · COMPARTIDA" : "ACCESO MCP · PRIVADA")
+        share.title = shared ? L("Retirar acceso MCP", "Remove MCP access") : L("Compartir con MCP", "Share with MCP")
+        accessStatus.stringValue = selected == nil ? L("SIN REUNIONES", "NO MEETINGS") :
+            (shared ? L("ACCESO MCP · COMPARTIDA", "MCP ACCESS · SHARED") : L("ACCESO MCP · PRIVADA", "MCP ACCESS · PRIVATE"))
         for button in selectionActions + [share] { button.isEnabled = selected != nil }
         titleField.isEditable = selected != nil
         notesField.isEditable = selected != nil
         let marks = selected?.markers.map(MeetingNote.timestamp).joined(separator: " · ") ?? ""
-        message.stringValue = [selected?.captureWarning, marks.isEmpty ? nil : "Marcas · " + marks]
+        message.stringValue = [selected?.captureWarning, marks.isEmpty ? nil : L("Marcas · ", "Marks · ") + marks]
             .compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -506,21 +543,21 @@ final class MeetingLibrary: NSObject {
             try note.save(in: CharladoFiles.meetings)
             if isShared(note) { try note.save(in: CharladoFiles.shared) }
             open(selecting: note.id)
-            message.stringValue = "Cambios guardados"
+            message.stringValue = L("Cambios guardados", "Changes saved")
             PersonalVocabulary.offerCorrections(before: original.transcriptText, after: note.transcriptText,
                                                 in: window) { count in
-                if count > 0 { self.message.stringValue = "Vocabulario actualizado" }
+                if count > 0 { self.message.stringValue = L("Vocabulario actualizado", "Vocabulary updated") }
             }
-        } catch { message.stringValue = "No se pudieron guardar los cambios" }
+        } catch { message.stringValue = L("No se pudieron guardar los cambios", "Couldn't save the changes") }
     }
 
     @objc func showDraft() {
         guard let note = selected, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Decisiones y tareas"
-        alert.informativeText = "Revisa el borrador antes de usarlo. Los minutos apuntan al inicio del fragmento de origen."
-        alert.addButton(withTitle: "Guardar borrador")
-        alert.addButton(withTitle: "Cancelar")
+        alert.messageText = L("Decisiones y tareas", "Decisions and tasks")
+        alert.informativeText = L("Revisa el borrador antes de usarlo. Los minutos apuntan al inicio del fragmento de origen.", "Review the draft before using it. Times point to the start of the source passage.")
+        alert.addButton(withTitle: L("Guardar borrador", "Save draft"))
+        alert.addButton(withTitle: L("Cancelar", "Cancel"))
 
         let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 245))
         editor.isRichText = false
@@ -530,7 +567,7 @@ final class MeetingLibrary: NSObject {
         editor.font = .systemFont(ofSize: 14)
         editor.textContainerInset = NSSize(width: 9, height: 9)
         editor.string = note.draft ?? MeetingDraft.empty
-        editor.setAccessibilityLabel("Borrador editable de decisiones y tareas")
+        editor.setAccessibilityLabel(L("Borrador editable de decisiones y tareas", "Editable draft of decisions and tasks"))
         let scroll = NSScrollView(frame: editor.frame)
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
@@ -546,33 +583,38 @@ final class MeetingLibrary: NSObject {
                 try updated.save(in: CharladoFiles.meetings)
                 self.entries[index] = updated
                 if self.isShared(updated) { try updated.save(in: CharladoFiles.shared) }
-                self.message.stringValue = "Borrador guardado"
+                self.message.stringValue = L("Borrador guardado", "Draft saved")
             } catch {
-                self.message.stringValue = "No se pudo guardar el borrador"
+                self.message.stringValue = L("No se pudo guardar el borrador", "Couldn't save the draft")
             }
         }
     }
 
     @objc private func copyMeeting() {
         guard let note = edited else { return }
-        let request = """
+        let request = L("""
         Resume esta reunión en decisiones, tareas y preguntas abiertas. Cita la marca de tiempo de cada punto.
         Si una tarea carece de responsable o fecha explícitos, indícalo. Usa la transcripción como evidencia.
 
         ---
-        """
+        """, """
+        Summarize this meeting into decisions, tasks and open questions. Cite the timestamp for each item.
+        If a task has no explicit owner or due date, say so. Use the transcript as evidence.
+
+        ---
+        """)
         guard copyToClipboard(request + "\n\n" + note.markdown) else { return }
-        message.stringValue = "Reunión copiada. Puedes pegarla en ChatGPT o Claude"
+        message.stringValue = L("Reunión copiada. Puedes pegarla en ChatGPT o Claude", "Meeting copied. You can paste it into ChatGPT or Claude")
     }
 
     @objc private func exportMarkdown() {
         guard let note = edited else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Reunión.md"
+        panel.nameFieldStringValue = L("Reunión.md", "Meeting.md")
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             do { try note.markdown.write(to: url, atomically: true, encoding: .utf8) }
-            catch { self.message.stringValue = "No se pudo exportar la reunión" }
+            catch { self.message.stringValue = L("No se pudo exportar la reunión", "Couldn't export the meeting") }
         }
     }
 
@@ -580,24 +622,28 @@ final class MeetingLibrary: NSObject {
         guard window.attachedSheet == nil else { return }
         let count = MeetingNote.list(in: CharladoFiles.shared).count
         let alert = NSAlert()
-        alert.messageText = "Conexiones MCP"
-        alert.informativeText = """
+        alert.messageText = L("Conexiones MCP", "MCP connections")
+        alert.informativeText = L("""
         \(count) reuniones disponibles para los clientes que configures. Comparte cada reunión desde la biblioteca.
 
         Claude Code se configura con un comando local. ChatGPT usa un túnel seguro. Verifica la conexión desde tu cliente antes de consultar una reunión.
-        """
-        alert.addButton(withTitle: "Listo")
-        alert.addButton(withTitle: "Copiar comando Claude Code")
-        alert.addButton(withTitle: "Copiar comando para túnel")
+        """, """
+        \(count) meetings available to the clients you set up. Share each meeting from the library.
+
+        Claude Code is set up with a local command. ChatGPT uses a secure tunnel. Check the connection from your client before asking about a meeting.
+        """)
+        alert.addButton(withTitle: L("Listo", "Done"))
+        alert.addButton(withTitle: L("Copiar comando Claude Code", "Copy Claude Code command"))
+        alert.addButton(withTitle: L("Copiar comando para túnel", "Copy tunnel command"))
         alert.beginSheetModal(for: window) { response in
             let executable = Bundle.main.executableURL?.path ?? ""
             let quoted = "'" + executable.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
             if response == .alertSecondButtonReturn {
                 copyToClipboard("claude mcp add --scope user --transport stdio charlado -- \(quoted) --mcp")
-                self.message.stringValue = "Comando de Claude Code copiado"
+                self.message.stringValue = L("Comando de Claude Code copiado", "Claude Code command copied")
             } else if response == .alertThirdButtonReturn {
                 copyToClipboard("\(quoted) --mcp")
-                self.message.stringValue = "Comando local copiado. Úsalo como mcp-command en el túnel"
+                self.message.stringValue = L("Comando local copiado. Úsalo como mcp-command en el túnel", "Local command copied. Use it as mcp-command in the tunnel")
             }
         }
     }
@@ -609,19 +655,19 @@ final class MeetingLibrary: NSObject {
                 try FileManager.default.removeItem(at: note.location(in: CharladoFiles.shared))
             } else {
                 let alert = NSAlert()
-                alert.messageText = "Compartir esta reunión con MCP"
-                alert.informativeText = "Los clientes MCP que conectes podrán leer la transcripción y las notas de esta reunión."
-                alert.addButton(withTitle: "Compartir")
-                alert.addButton(withTitle: "Cancelar")
+                alert.messageText = L("Compartir esta reunión con MCP", "Share this meeting with MCP")
+                alert.informativeText = L("Los clientes MCP que conectes podrán leer la transcripción y las notas de esta reunión.", "MCP clients you connect will be able to read this meeting's transcript and notes.")
+                alert.addButton(withTitle: L("Compartir", "Share"))
+                alert.addButton(withTitle: L("Cancelar", "Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
                 guard let updated = edited else { return }
                 try updated.save(in: CharladoFiles.meetings)
                 try updated.save(in: CharladoFiles.shared)
                 open(selecting: updated.id)
             }
-            share.title = isShared(note) ? "Retirar acceso MCP" : "Compartir con MCP"
-            accessStatus.stringValue = isShared(note) ? "ACCESO MCP · COMPARTIDA" : "ACCESO MCP · PRIVADA"
-            message.stringValue = isShared(note) ? "Visible para el MCP local" : "Retirada del MCP local"
-        } catch { message.stringValue = "No se pudo cambiar el acceso" }
+            share.title = isShared(note) ? L("Retirar acceso MCP", "Remove MCP access") : L("Compartir con MCP", "Share with MCP")
+            accessStatus.stringValue = isShared(note) ? L("ACCESO MCP · COMPARTIDA", "MCP ACCESS · SHARED") : L("ACCESO MCP · PRIVADA", "MCP ACCESS · PRIVATE")
+            message.stringValue = isShared(note) ? L("Visible para el MCP local", "Visible to the local MCP") : L("Retirada del MCP local", "Removed from the local MCP")
+        } catch { message.stringValue = L("No se pudo cambiar el acceso", "Couldn't change access") }
     }
 }

@@ -127,9 +127,9 @@ enum DictationLanguage: String, CaseIterable {
     case english = "en"
     case mixed = "mixed"
 
-    /// The App Store build is sandboxed and cannot run whisper-cli, so mixed mode stays out of it.
+    /// The sandboxed App Store build offers mixed mode only when whisper.cpp is embedded in it.
     static var available: [DictationLanguage] {
-        #if APPSTORE
+        #if APPSTORE && !canImport(whisper)
         return [.spanish, .english]
         #else
         return allCases
@@ -140,7 +140,7 @@ enum DictationLanguage: String, CaseIterable {
         switch self {
         case .spanish: return "Español"
         case .english: return "English"
-        case .mixed: return "Mixto ES + EN"
+        case .mixed: return L("Mixto ES + EN", "Mixed ES + EN")
         }
     }
     var localeIdentifiers: [String] {
@@ -286,24 +286,24 @@ enum LocalSpeech {
 final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var speechLocale: Locale?
     private lazy var library = MeetingLibrary()
-    private let meetingItem = NSMenuItem(title: "Iniciar reunión", action: #selector(toggleMeeting), keyEquivalent: "")
-    private let callItem = NSMenuItem(title: "Grabar llamada…", action: #selector(startCallMeeting), keyEquivalent: "")
+    private let meetingItem = NSMenuItem(title: L("Iniciar reunión", "Start meeting"), action: #selector(toggleMeeting), keyEquivalent: "")
+    private let callItem = NSMenuItem(title: L("Grabar llamada…", "Record call…"), action: #selector(startCallMeeting), keyEquivalent: "")
     private var startingCall = false
-    private let pauseItem = NSMenuItem(title: "Pausar reunión", action: #selector(toggleMeetingPause), keyEquivalent: "")
-    private let markerItem = NSMenuItem(title: "Marcar momento", action: #selector(markMeeting), keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: L("Pausar reunión", "Pause meeting"), action: #selector(toggleMeetingPause), keyEquivalent: "")
+    private let markerItem = NSMenuItem(title: L("Marcar momento", "Mark moment"), action: #selector(markMeeting), keyEquivalent: "")
     private var meetingTimer: Timer?
     private var meterTimer: Timer?
-    private lazy var meetingButton = NSButton(title: "Iniciar reunión", target: self, action: #selector(toggleMeeting))
+    private lazy var meetingButton = NSButton(title: L("Iniciar reunión", "Start meeting"), target: self, action: #selector(toggleMeeting))
     private var language = UserDefaults.standard.string(forKey: "dictationLanguage")
         .flatMap(DictationLanguage.init(rawValue:))
         .flatMap { DictationLanguage.available.contains($0) ? $0 : nil } ?? .spanish
     private lazy var languagePicker: NSPopUpButton = {
         let picker = NSPopUpButton()
         picker.addItems(withTitles: DictationLanguage.available.map(\.title))
-        picker.selectItem(withTitle: language.title)
+        picker.selectItem(at: DictationLanguage.available.firstIndex(of: language) ?? 0)
         picker.target = self
         picker.action = #selector(changeLanguage)
-        picker.setAccessibilityLabel("Idioma del dictado")
+        picker.setAccessibilityLabel(L("Idioma del dictado", "Dictation language"))
         return picker
     }()
     private var preparingSpeech = false
@@ -319,10 +319,10 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private lazy var indicator = DictationIndicator(target: self, stopAction: #selector(stopMeetingFromIndicator),
                                                           pauseAction: #selector(toggleMeetingPause),
                                                           markerAction: #selector(markMeeting))
-    private let fnStatus = NSTextField(labelWithString: "Fn: esperando una pulsación")
+    private let fnStatus = NSTextField(labelWithString: L("Fn: esperando una pulsación", "Fn: waiting for a press"))
     private let setupStatus = NSTextField(wrappingLabelWithString: "")
-    private let testResult = NSTextField(wrappingLabelWithString: "El texto de prueba aparecerá aquí.")
-    private lazy var testButton = NSButton(title: "Probar micrófono", target: self, action: #selector(testMicrophone))
+    private let testResult = NSTextField(wrappingLabelWithString: L("El texto de prueba aparecerá aquí.", "Your test text will appear here."))
+    private lazy var testButton = NSButton(title: L("Probar micrófono", "Test microphone"), target: self, action: #selector(testMicrophone))
     private var session: Recording?
     private var lastText = ""
     private var held = false
@@ -371,21 +371,21 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         menu.addItem(message)
-        menu.addItem(NSMenuItem(title: "Abrir Charlado", action: #selector(openSetup), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Configurar permisos", action: #selector(permissions), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Vocabulario personal…", action: #selector(editVocabulary), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Abrir Charlado", "Open Charlado"), action: #selector(openSetup), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Configurar permisos", "Set up permissions"), action: #selector(permissions), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Vocabulario personal…", "Personal vocabulary…"), action: #selector(editVocabulary), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(meetingItem)
         menu.addItem(callItem)
         menu.addItem(pauseItem)
         menu.addItem(markerItem)
-        menu.addItem(NSMenuItem(title: "Biblioteca de reuniones", action: #selector(openLibrary), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Conexiones MCP…", action: #selector(openConnections), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Biblioteca de reuniones", "Meeting library"), action: #selector(openLibrary), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Conexiones MCP…", "MCP connections…"), action: #selector(openConnections), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Copiar último dictado", action: #selector(copyLast), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Corregir último dictado…", action: #selector(correctLast), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Copiar último dictado", "Copy last dictation"), action: #selector(copyLast), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: L("Corregir último dictado…", "Correct last dictation…"), action: #selector(correctLast), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Salir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L("Salir", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != nil { item.target = self }
         menu.items.last?.target = NSApp
         menu.delegate = self
@@ -419,7 +419,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     func readySetupWindow(status: String, test: String) -> NSWindow? {
         buildSetupWindow()
         setupStatus.stringValue = status
-        fnStatus.stringValue = "Fn: listo"
+        fnStatus.stringValue = L("Fn: listo", "Fn: ready")
         testResult.stringValue = test
         return setupWindow
     }
@@ -429,7 +429,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             let title = NSTextField(labelWithString: "Charlado")
             title.font = .systemFont(ofSize: 38, weight: .heavy)
             title.textColor = CharladoMark.ink
-            let subtitle = NSTextField(labelWithString: "DICTADO LOCAL  /  macOS")
+            let subtitle = NSTextField(labelWithString: L("DICTADO LOCAL  /  macOS", "LOCAL DICTATION  /  macOS"))
             subtitle.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
             subtitle.textColor = .secondaryLabelColor
             let brand = NSStackView(views: [title, subtitle])
@@ -440,21 +440,21 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             let header = NSStackView(views: [mark, brand])
             header.spacing = 12
             let instructions = NSTextField(wrappingLabelWithString:
-                "Mantén Fn mientras hablas. Suelta para pegar el texto donde está el cursor.")
+                L("Mantén Fn mientras hablas. Suelta para pegar el texto donde está el cursor.", "Hold Fn while you speak. Release to paste the text where the cursor is."))
             instructions.font = .systemFont(ofSize: 17, weight: .medium)
-            let shortcut = NSTextField(labelWithString: "ATAJO ALTERNATIVO   ⌃ ⌥ D")
+            let shortcut = NSTextField(labelWithString: L("ATAJO ALTERNATIVO   ⌃ ⌥ D", "ALTERNATE SHORTCUT   ⌃ ⌥ D"))
             shortcut.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
             shortcut.textColor = .secondaryLabelColor
             setupStatus.font = .systemFont(ofSize: 13, weight: .semibold)
             fnStatus.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             fnStatus.textColor = .secondaryLabelColor
-            let button = NSButton(title: "Configurar permisos", target: self, action: #selector(permissions))
-            let background = NSButton(title: "Seguir en segundo plano", target: self,
+            let button = NSButton(title: L("Configurar permisos", "Set up permissions"), target: self, action: #selector(permissions))
+            let background = NSButton(title: L("Seguir en segundo plano", "Keep running in background"), target: self,
                                       action: #selector(hideSetup))
             background.bezelStyle = .rounded
             background.controlSize = .large
             background.bezelColor = CharladoMark.accent
-            background.setAccessibilityHelp("Oculta la ventana y mantiene activo el atajo de dictado.")
+            background.setAccessibilityHelp(L("Oculta la ventana y mantiene activo el atajo de dictado.", "Hides the window and keeps the dictation shortcut active."))
             let actions = NSStackView(views: [background, button])
             actions.alignment = .centerY
             actions.spacing = 12
@@ -462,20 +462,20 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             divider.boxType = .custom
             divider.borderWidth = 0
             divider.fillColor = CharladoMark.ink
-            let languageLabel = NSTextField(labelWithString: "Idioma del dictado")
+            let languageLabel = NSTextField(labelWithString: L("Idioma del dictado", "Dictation language"))
             languageLabel.font = .systemFont(ofSize: 13, weight: .medium)
             let languageRow = NSStackView(views: [languageLabel, languagePicker])
             languageRow.alignment = .centerY
             languageRow.spacing = 12
             let meetingActions = NSStackView(views: [
                 meetingButton,
-                NSButton(title: "Biblioteca", target: self, action: #selector(openLibrary)),
-                NSButton(title: "Grabar llamada…", target: self, action: #selector(startCallMeeting))
+                NSButton(title: L("Biblioteca", "Library"), target: self, action: #selector(openLibrary)),
+                NSButton(title: L("Grabar llamada…", "Record call…"), target: self, action: #selector(startCallMeeting))
             ])
             meetingActions.spacing = 12
             let utilities = NSStackView(views: [
-                NSButton(title: "Vocabulario…", target: self, action: #selector(editVocabulary)),
-                NSButton(title: "Conexiones MCP…", target: self, action: #selector(openConnections)),
+                NSButton(title: L("Vocabulario…", "Vocabulary…"), target: self, action: #selector(editVocabulary)),
+                NSButton(title: L("Conexiones MCP…", "MCP connections…"), target: self, action: #selector(openConnections)),
                 testButton
             ])
             utilities.spacing = 10
@@ -534,12 +534,12 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private func updateMeetingMenu() {
         let meeting = session?.isMeeting == true
         let active = meeting && session?.stopped == false
-        meetingItem.title = active ? "Terminar reunión" : "Iniciar reunión"
+        meetingItem.title = active ? L("Terminar reunión", "End meeting") : L("Iniciar reunión", "Start meeting")
         meetingItem.isEnabled = !startingCall && (session == nil || active)
         meetingButton.title = meetingItem.title
         meetingButton.isEnabled = meetingItem.isEnabled
         callItem.isEnabled = !startingCall && session == nil
-        pauseItem.title = session?.paused == true ? "Reanudar reunión" : "Pausar reunión"
+        pauseItem.title = session?.paused == true ? L("Reanudar reunión", "Resume meeting") : L("Pausar reunión", "Pause meeting")
         pauseItem.isEnabled = active
         markerItem.isEnabled = active && session?.paused == false
     }
@@ -575,14 +575,14 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                     !$0.applicationName.isEmpty && $0.processID != ProcessInfo.processInfo.processIdentifier
                 }.sorted { $0.applicationName.localizedCaseInsensitiveCompare($1.applicationName) == .orderedAscending }
                 guard !applications.isEmpty else {
-                    show("Abre primero la aplicación de la llamada", icon: "🎙!")
+                    show(L("Abre primero la aplicación de la llamada", "Open the call app first"), icon: "🎙!")
                     return
                 }
                 let alert = NSAlert()
-                alert.messageText = "Grabar llamada"
-                alert.informativeText = "Selecciona la aplicación de la llamada. Charlado graba su audio y tu micrófono. Avisa a los participantes antes de empezar."
-                alert.addButton(withTitle: "Empezar")
-                alert.addButton(withTitle: "Cancelar")
+                alert.messageText = L("Grabar llamada", "Record call")
+                alert.informativeText = L("Selecciona la aplicación de la llamada. Charlado graba su audio y tu micrófono. Avisa a los participantes antes de empezar.", "Choose the call app. Charlado records its audio and your microphone. Let participants know before you start.")
+                alert.addButton(withTitle: L("Empezar", "Start"))
+                alert.addButton(withTitle: L("Cancelar", "Cancel"))
                 let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
                 picker.addItems(withTitles: applications.enumerated().map { "\($0.offset + 1). \($0.element.applicationName)" })
                 alert.accessoryView = picker
@@ -597,7 +597,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             } catch {
                 let failure = error as NSError
                 diagnostics.error("No se pudo iniciar captura de llamada: \(failure.domain, privacy: .public) (\(failure.code))")
-                show("No se pudo capturar la llamada. Revisa Grabación de pantalla y audio del sistema en Ajustes", icon: "🎙!")
+                show(L("No se pudo capturar la llamada. Revisa Grabación de pantalla y audio del sistema en Ajustes", "Couldn't capture the call. Check Screen & System Audio Recording in Settings"), icon: "🎙!")
             }
         }
     }
@@ -616,7 +616,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 session.paused = false
                 session.callAudio?.enable(at: session.elapsed)
             } catch {
-                show("No se pudo reanudar el micrófono", icon: "🎙!")
+                show(L("No se pudo reanudar el micrófono", "Couldn't resume the microphone"), icon: "🎙!")
             }
         } else {
             session.elapsed = session.activeDuration
@@ -637,8 +637,8 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private func updateMeetingDisplay() {
         guard let session, session.isMeeting, !session.stopped else { return }
         let duration = MeetingNote.timestamp(session.activeDuration)
-        let title = session.paused ? "Reunión en pausa" : "Grabando reunión"
-        let detail = "\(duration) · \(session.markers.count) marcas"
+        let title = session.paused ? L("Reunión en pausa", "Meeting paused") : L("Grabando reunión", "Recording meeting")
+        let detail = L("\(duration) · \(session.markers.count) marcas", "\(duration) · \(session.markers.count) marks")
         indicator.showMeeting(title: title, detail: detail, paused: session.paused)
         show("\(title) · \(detail)", icon: session.paused ? "…" : "🔴")
     }
@@ -652,10 +652,10 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     @objc private func editVocabulary() {
         let alert = NSAlert()
-        alert.messageText = "Vocabulario personal"
-        alert.informativeText = "Escribe nombres o frases cortas separados por comas. Se guardan en este Mac."
-        alert.addButton(withTitle: "Guardar")
-        alert.addButton(withTitle: "Cancelar")
+        alert.messageText = L("Vocabulario personal", "Personal vocabulary")
+        alert.informativeText = L("Escribe nombres o frases cortas separados por comas. Se guardan en este Mac.", "Enter names or short phrases separated by commas. They're stored on this Mac.")
+        alert.addButton(withTitle: L("Guardar", "Save"))
+        alert.addButton(withTitle: L("Cancelar", "Cancel"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
         field.placeholderString = "deploy, staging, pull request"
         field.stringValue = PersonalVocabulary.terms.joined(separator: ", ")
@@ -692,7 +692,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         let wasDown = fnDown || fallbackDown
         if let fn, fn != fnDown {
             fnDown = fn
-            fnStatus.stringValue = fn ? "Fn: pulsación detectada" : "Fn: pulsación y liberación detectadas"
+            fnStatus.stringValue = fn ? L("Fn: pulsación detectada", "Fn: press detected") : L("Fn: pulsación y liberación detectadas", "Fn: press and release detected")
             diagnostics.notice("Fn \(fn ? "pulsada" : "liberada", privacy: .public), ventana \(self.setupWindow?.isVisible == true ? "visible" : "oculta", privacy: .public)")
         }
         if let fallback { fallbackDown = fallback }
@@ -709,7 +709,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         UserDefaults.standard.set(selected.rawValue, forKey: "dictationLanguage")
         speechLocale = nil
         preparationFailed = false
-        testResult.stringValue = "El texto de prueba aparecerá aquí."
+        testResult.stringValue = L("El texto de prueba aparecerá aquí.", "Your test text will appear here.")
         prepareSpeech()
     }
 
@@ -738,19 +738,19 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     private func refreshSetup() {
         if preparingSpeech {
-            show("Preparando el modelo local · \(language.title)…", icon: "…")
+            show(L("Preparando el modelo local · \(language.title)…", "Preparing the local model · \(language.title)…"), icon: "…")
             return
         }
         if language == .mixed, !MixedSpeech.isReady {
-            show("El modo mixto requiere whisper-cli y el modelo local. Consulta el README", icon: "🎙!")
+            show(L("El modo mixto requiere whisper-cli y el modelo local. Consulta el README", "Mixed mode needs whisper-cli and the local model. See the README"), icon: "🎙!")
             return
         }
         if preparationFailed, language != .mixed {
-            show("No se pudo preparar \(language.title). Pulsa Probar micrófono para reintentar", icon: "🎙!")
+            show(L("No se pudo preparar \(language.title). Pulsa Probar micrófono para reintentar", "Couldn't prepare \(language.title). Click Test microphone to retry"), icon: "🎙!")
             return
         }
         guard CGPreflightListenEventAccess() else {
-            show("Fn requiere Monitorización de entrada. Puedes usar Control + Opción + D o Probar micrófono", icon: "🎙!")
+            show(L("Fn requiere Monitorización de entrada. Puedes usar Control + Opción + D o Probar micrófono", "Fn needs Input Monitoring. You can use Control + Option + D or Test microphone"), icon: "🎙!")
             return
         }
         if fnTap == nil {
@@ -771,7 +771,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                     return Unmanaged.passUnretained(event)
                 }, userInfo: Unmanaged.passUnretained(self).toOpaque()
             ), let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-                show("Reabre Charlado tras habilitar Monitorización de entrada", icon: "🎙!")
+                show(L("Reabre Charlado tras habilitar Monitorización de entrada", "Reopen Charlado after enabling Input Monitoring"), icon: "🎙!")
                 return
             }
             fnTap = tap
@@ -781,9 +781,9 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
         if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
            SFSpeechRecognizer.authorizationStatus() == .authorized, AXIsProcessTrusted() {
-            show("Listo en \(language.title). Mantén Fn para dictar")
+            show(L("Listo en \(language.title). Mantén Fn para dictar", "Ready in \(language.title). Hold Fn to dictate"))
         } else {
-            show("Abre Configurar permisos para completar la configuración", icon: "🎙!")
+            show(L("Abre Configurar permisos para completar la configuración", "Open Set up permissions to finish setup"), icon: "🎙!")
         }
     }
 
@@ -801,7 +801,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session, session.isMeeting else { return .terminateNow }
         if session.stopped {
-            show("Espera a que se guarde la reunión antes de salir", icon: "…")
+            show(L("Espera a que se guarde la reunión antes de salir", "Wait for the meeting to be saved before quitting"), icon: "…")
             return .terminateCancel
         }
         endRecording(session)
@@ -827,9 +827,9 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                     )
                     if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
                     if !allowed || speech != .authorized {
-                        self.show("Activa Micrófono y Reconocimiento de voz en Ajustes del Sistema")
+                        self.show(L("Activa Micrófono y Reconocimiento de voz en Ajustes del Sistema", "Turn on Microphone and Speech Recognition in System Settings"))
                     } else if !accessibility {
-                        self.show("Activa Charlado en Privacidad y seguridad → Accesibilidad")
+                        self.show(L("Activa Charlado en Privacidad y seguridad → Accesibilidad", "Turn on Charlado in Privacy & Security → Accessibility"))
                     } else {
                         self.refreshSetup()
                     }
@@ -840,22 +840,22 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     @objc private func copyLast() {
         guard !lastText.isEmpty else { return }
-        if copyToClipboard(lastText) { show("Último dictado copiado") }
+        if copyToClipboard(lastText) { show(L("Último dictado copiado", "Last dictation copied")) }
     }
 
     @objc private func correctLast() {
         guard !lastText.isEmpty else {
-            show("Todavía no hay un dictado para corregir")
+            show(L("Todavía no hay un dictado para corregir", "There's no dictation to correct yet"))
             return
         }
         let original = lastText
         openSetup()
         guard let window = setupWindow, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Corregir último dictado"
-        alert.informativeText = "Corrige el texto y cópialo. Charlado te ofrecerá guardar términos nuevos en el vocabulario."
-        alert.addButton(withTitle: "Guardar y copiar")
-        alert.addButton(withTitle: "Cancelar")
+        alert.messageText = L("Corregir último dictado", "Correct last dictation")
+        alert.informativeText = L("Corrige el texto y cópialo. Charlado te ofrecerá guardar términos nuevos en el vocabulario.", "Fix the text and copy it. Charlado will offer to save new terms to your vocabulary.")
+        alert.addButton(withTitle: L("Guardar y copiar", "Save and copy"))
+        alert.addButton(withTitle: L("Cancelar", "Cancel"))
         let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 170))
         editor.isRichText = false
         editor.isVerticallyResizable = true
@@ -863,7 +863,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         editor.textContainer?.widthTracksTextView = true
         editor.font = .systemFont(ofSize: 14)
         editor.string = original
-        editor.setAccessibilityLabel("Texto del último dictado")
+        editor.setAccessibilityLabel(L("Texto del último dictado", "Last dictation text"))
         let scroll = NSScrollView(frame: editor.frame)
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
@@ -874,10 +874,10 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             let corrected = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard response == .alertFirstButtonReturn, !corrected.isEmpty else { return }
             if self.lastText == original { self.lastText = corrected }
-            if copyToClipboard(corrected) { self.show("Dictado corregido copiado") }
+            if copyToClipboard(corrected) { self.show(L("Dictado corregido copiado", "Corrected dictation copied")) }
             DispatchQueue.main.async {
                 PersonalVocabulary.offerCorrections(before: original, after: corrected, in: window) { count in
-                    if count > 0 { self.show("Vocabulario actualizado") }
+                    if count > 0 { self.show(L("Vocabulario actualizado", "Vocabulary updated")) }
                 }
             }
         }
@@ -916,11 +916,11 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private func startRecording(isTest: Bool, isMeeting: Bool = false, callAudio: CallAudio? = nil) {
         guard session == nil, !startingCall else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            show("Falta el permiso de Micrófono", icon: "🎙!")
+            show(L("Falta el permiso de Micrófono", "Microphone permission is missing"), icon: "🎙!")
             return
         }
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
-            show("Falta el permiso de Reconocimiento de voz", icon: "🎙!")
+            show(L("Falta el permiso de Reconocimiento de voz", "Speech Recognition permission is missing"), icon: "🎙!")
             return
         }
         guard language == .mixed ? MixedSpeech.isReady : speechLocale != nil else {
@@ -932,7 +932,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         let input = recording.engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
-            show("No hay una entrada de audio disponible", icon: "🎙!")
+            show(L("No hay una entrada de audio disponible", "No audio input is available"), icon: "🎙!")
             return
         }
 
@@ -948,7 +948,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 throw error
             }
         } catch {
-            show("No se pudo abrir el micrófono", icon: "🎙!")
+            show(L("No se pudo abrir el micrófono", "Couldn't open the microphone"), icon: "🎙!")
             return
         }
 
@@ -973,10 +973,10 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         indicator.show(processing: false, test: isTest, fallback: fallbackDown)
         if isTest {
             testResult.stringValue = ""
-            testButton.title = "Terminar prueba"
+            testButton.title = L("Terminar prueba", "End test")
         }
-        show(isTest ? "Grabando. Habla y pulsa Terminar prueba" :
-             "Grabando. Suelta el atajo para terminar", icon: "🔴")
+        show(isTest ? L("Grabando. Habla y pulsa Terminar prueba", "Recording. Speak, then click End test") :
+             L("Grabando. Suelta el atajo para terminar", "Recording. Release the shortcut to finish"), icon: "🔴")
     }
 
     private func release() {
@@ -1000,17 +1000,17 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         if recording.callAudio == nil {
             switch recording.captureOutcome {
             case .empty:
-                finish(recording, interrupted: false, failure: "El micrófono no entregó audio")
+                finish(recording, interrupted: false, failure: L("El micrófono no entregó audio", "The microphone didn't deliver any audio"))
                 return
             case .writeFailed:
-                finish(recording, interrupted: true, failure: "Falló la grabación. Vuelve a intentar con Probar micrófono")
+                finish(recording, interrupted: true, failure: L("Falló la grabación. Vuelve a intentar con Probar micrófono", "Recording failed. Try again with Test microphone"))
                 return
             case .recorded:
                 break
             }
         }
         indicator.show(processing: true)
-        show("Procesando dictado", icon: "…")
+        show(L("Procesando dictado", "Processing dictation"), icon: "…")
         recording.task = Task { @MainActor [weak self, weak recording] in
             guard let self, let recording else { return }
             do {
@@ -1028,36 +1028,36 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                     } else {
                         do {
                             segments = try await transcribe(recording.url).map {
-                                TranscriptSegment(seconds: $0.seconds, text: $0.text, source: "Micrófono")
+                                TranscriptSegment(seconds: $0.seconds, text: $0.text, source: L("Micrófono", "Microphone"))
                             }
-                        } catch { warnings.append("No se pudo transcribir el micrófono.") }
+                        } catch { warnings.append(L("No se pudo transcribir el micrófono.", "Couldn't transcribe the microphone.")) }
                     }
                 } else {
-                    warnings.append("No se pudo guardar el audio del micrófono.")
+                    warnings.append(L("No se pudo guardar el audio del micrófono.", "Couldn't save the microphone audio."))
                 }
                 if let call = recording.callAudio {
                     if let offset = callOffset {
                         do {
                             let remote = try await transcribe(call.url).map {
-                                TranscriptSegment(seconds: $0.seconds + offset, text: $0.text, source: "Llamada")
+                                TranscriptSegment(seconds: $0.seconds + offset, text: $0.text, source: L("Llamada", "Call"))
                             }
-                            if remote.isEmpty { warnings.append("El audio de la llamada no produjo texto.") }
+                            if remote.isEmpty { warnings.append(L("El audio de la llamada no produjo texto.", "The call audio produced no text.")) }
                             segments += remote
-                        } catch { warnings.append("No se pudo transcribir el audio de la llamada.") }
-                    } else { warnings.append("No se capturó audio de la aplicación seleccionada.") }
-                    if call.incomplete { warnings.append("La captura de la llamada se interrumpió.") }
+                        } catch { warnings.append(L("No se pudo transcribir el audio de la llamada.", "Couldn't transcribe the call audio.")) }
+                    } else { warnings.append(L("No se capturó audio de la aplicación seleccionada.", "No audio was captured from the selected app.")) }
+                    if call.incomplete { warnings.append(L("La captura de la llamada se interrumpió.", "The call capture was interrupted.")) }
                     segments.sort { $0.seconds < $1.seconds }
                 }
                 guard self.session === recording else { return }
                 segments = PersonalVocabulary.apply(terms, to: segments)
                 if recording.isMeeting, !segments.isEmpty {
                     var note = MeetingNote(id: UUID(), date: recording.startedAt,
-                                           title: "Reunión " + recording.startedAt.formatted(date: .abbreviated, time: .shortened),
+                                           title: L("Reunión ", "Meeting ") + recording.startedAt.formatted(date: .abbreviated, time: .shortened),
                                            language: selectedLanguage.title, markers: recording.markers,
                                            segments: segments, notes: "",
                                            captureWarning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
                     try note.save(in: CharladoFiles.meetings)
-                    self.show("Preparando decisiones y tareas", icon: "…")
+                    self.show(L("Preparando decisiones y tareas", "Preparing decisions and tasks"), icon: "…")
                     let draft = await MeetingDraft.generate(from: segments)
                     let saved = note.location(in: CharladoFiles.meetings)
                     note = try JSONDecoder().decode(MeetingNote.self, from: Data(contentsOf: saved))
@@ -1069,7 +1069,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                         }
                     }
                     self.resetRecording(recording)
-                    self.show("Reunión guardada")
+                    self.show(L("Reunión guardada", "Meeting saved"))
                     self.library.open(selecting: note.id)
                     self.library.showDraft()
                 } else {
@@ -1095,7 +1095,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         updateMeetingMenu()
         languagePicker.isEnabled = true
         indicator.hide()
-        testButton.title = "Probar micrófono"
+        testButton.title = L("Probar micrófono", "Test microphone")
         recording.stop()
         recording.task?.cancel()
     }
@@ -1104,8 +1104,8 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         resetRecording(recording)
         let text = clean(recording.latest)
         guard !text.isEmpty else {
-            let message = failure ?? (interrupted ? "Falló la transcripción local" :
-                "Se grabó audio, pero no se reconocieron palabras en \(language.title)")
+            let message = failure ?? (interrupted ? L("Falló la transcripción local", "Local transcription failed") :
+                L("Se grabó audio, pero no se reconocieron palabras en \(language.title)", "Audio was recorded, but no words were recognized in \(language.title)"))
             diagnostics.notice("\(message, privacy: .public)")
             if recording.isTest { testResult.stringValue = message }
             show(message, icon: "🎙!")
@@ -1114,19 +1114,19 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         lastText = text
         if recording.isTest {
             testResult.stringValue = text
-            show(interrupted ? "Prueba interrumpida. Se recuperó texto parcial" : "Prueba de voz completada")
+            show(interrupted ? L("Prueba interrumpida. Se recuperó texto parcial", "Test interrupted. Partial text recovered") : L("Prueba de voz completada", "Voice test complete"))
             return
         }
         guard copyToClipboard(text) else {
-            show("Usa Copiar último dictado para recuperar el texto", icon: "🎙!")
+            show(L("Usa Copiar último dictado para recuperar el texto", "Use Copy last dictation to get the text back"), icon: "🎙!")
             return
         }
         if !interrupted, recording.destination?.requestPaste() == true {
             diagnostics.notice("Entrega: pegado solicitado")
-            show("Pegado solicitado. El texto también está en el portapapeles")
+            show(L("Pegado solicitado. El texto también está en el portapapeles", "Paste requested. The text is also on the clipboard"))
         } else {
             diagnostics.notice("Entrega: portapapeles")
-            show("Dictado en el portapapeles. Pega con ⌘V")
+            show(L("Dictado en el portapapeles. Pega con ⌘V", "Dictation on the clipboard. Paste with ⌘V"))
         }
     }
 }
@@ -1184,7 +1184,7 @@ if CommandLine.arguments.dropFirst() == ["--check"] {
         exit(0)
     }
     dispatchMain()
-} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--store-screenshots" {
+} else if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--store-screenshots" {
     try StoreScreenshots.render(to: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true),
                                 setup: { Dictation().readySetupWindow(status: $0, test: $1) })
 } else if CommandLine.arguments.dropFirst() == ["--mcp"] {
