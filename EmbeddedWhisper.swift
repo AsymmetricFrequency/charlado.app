@@ -9,7 +9,7 @@ enum EmbeddedWhisper {
 
     static func transcribe(_ audio: URL, terms: [String]) throws -> [TranscriptSegment] {
         guard let model else { throw CocoaError(.fileNoSuchFile) }
-        let samples = try monoSamples(from: audio)
+        let samples = try MonoAudio.samples(from: audio)
         guard !samples.isEmpty else { return [] }
 
         whisper_log_set({ _, _, _ in }, nil)
@@ -40,43 +40,11 @@ enum EmbeddedWhisper {
         return (0..<whisper_full_n_segments(context)).compactMap { index in
             guard let raw = whisper_full_get_segment_text(context, index) else { return nil }
             let text = clean(String(cString: raw))
-            // t0 is in centiseconds.
+            // t0 and t1 are in centiseconds.
             return text.isEmpty ? nil : TranscriptSegment(seconds: Double(whisper_full_get_segment_t0(context, index)) / 100,
-                                                         text: text)
+                                                         text: text,
+                                                         end: Double(whisper_full_get_segment_t1(context, index)) / 100)
         }
-    }
-
-    /// 16 kHz mono Float32, the input whisper expects.
-    private static func monoSamples(from url: URL) throws -> [Float] {
-        let file = try AVAudioFile(forReading: url)
-        guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,
-                                         interleaved: false),
-              let converter = AVAudioConverter(from: file.processingFormat, to: target)
-        else { throw CocoaError(.fileReadUnsupportedScheme) }
-        var samples: [Float] = []
-        samples.reserveCapacity(Int(Double(file.length) * 16_000 / file.processingFormat.sampleRate) + 1024)
-        let chunk: AVAudioFrameCount = 32_768
-        var finished = false
-        while !finished {
-            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: chunk) else { break }
-            var error: NSError?
-            let status = converter.convert(to: output, error: &error) { _, outStatus in
-                guard let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk),
-                      (try? file.read(into: input)) != nil, input.frameLength > 0
-                else {
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
-                outStatus.pointee = .haveData
-                return input
-            }
-            if let error { throw error }
-            if let data = output.floatChannelData, output.frameLength > 0 {
-                samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(output.frameLength)))
-            }
-            finished = status == .endOfStream || status == .error || output.frameLength == 0
-        }
-        return samples
     }
 }
 #endif

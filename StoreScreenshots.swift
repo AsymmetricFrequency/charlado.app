@@ -45,9 +45,9 @@ enum StoreScreenshots {
                      detail: "Mail, notes, browser or terminal. A quiet indicator stays with you while you talk."),
              nil),
             ("3-reuniones", Caption(title: "Tus reuniones,\ntranscritas.",
-                                    detail: "Graba, marca momentos, busca frases y saca decisiones y tareas con citas al minuto."),
+                                    detail: "Sabe quién dijo qué, saca decisiones y tareas con su minuto y exporta el acta en PDF."),
              Caption(title: "Your meetings,\ntranscribed.",
-                     detail: "Record, mark moments, search phrases and pull out decisions and tasks with timestamps."),
+                     detail: "Knows who said what, pulls out decisions and tasks with timestamps and exports the minutes as PDF."),
              libraryImage),
             ("4-privado", Caption(title: "Todo se queda\nen tu Mac.",
                                   detail: "Reconocimiento de voz local. Sin cuentas, sin nube y sin recopilar datos."),
@@ -68,17 +68,18 @@ enum StoreScreenshots {
 
     private static func sampleMeeting() -> MeetingNote {
         let lines: [(Double, String, String?)] = [
-            (12, L("Buenos días. Revisemos el lanzamiento de la versión para Mac.", "Good morning. Let's review the Mac launch."), "Ana"),
-            (48, L("Acordamos publicar primero la beta con el dictado en español e inglés.", "We agreed to ship the beta first, with Spanish and English dictation."), "Luis"),
-            (95, L("Ana se encarga de enviar el informe de pruebas para el jueves.", "Ana will send the test report by Thursday."), "Ana"),
-            (141, "We agreed to update the launch checklist by Friday.", "Maya"),
-            (188, L("Tarea: revisar los textos de la ficha en los dos idiomas.", "Task: review the store texts in both languages."), "Luis")
+            (12, L("Buenos días. Revisemos el lanzamiento de la versión para Mac.", "Good morning. Let's review the Mac launch."), "P1"),
+            (48, L("Acordamos publicar primero la beta con el dictado en español e inglés.", "We agreed to ship the beta first, with Spanish and English dictation."), "P2"),
+            (95, L("Ana se encarga de enviar el informe de pruebas para el jueves.", "Ana will send the test report by Thursday."), "P1"),
+            (141, "We agreed to update the launch checklist by Friday.", "P3"),
+            (188, L("Tarea: revisar los textos de la ficha en los dos idiomas.", "Task: review the store texts in both languages."), "P2")
         ]
         var note = MeetingNote(id: UUID(), date: Date(timeIntervalSince1970: 1_795_000_000),
                                title: L("Lanzamiento de Charlado para Mac", "Charlado Mac launch"), language: L("Español", "English"),
                                markers: [48, 95],
-                               segments: lines.map { TranscriptSegment(seconds: $0.0, text: $0.1, source: $0.2) },
+                               segments: lines.map { TranscriptSegment(seconds: $0.0, text: $0.1, speaker: $0.2) },
                                notes: L("Beta primero. Informe el jueves. Checklist el viernes.", "Beta first. Report on Thursday. Checklist on Friday."))
+        note.speakerNames = ["P1": "Ana", "P2": "Luis", "P3": "Maya"]
         note.draft = L("- Decisión (00:48): publicar primero la beta.\n- Tarea (01:35): Ana envía el informe de pruebas.", "- Decision (00:48): ship the beta first.\n- Task (01:35): Ana sends the test report.")
         return note
     }

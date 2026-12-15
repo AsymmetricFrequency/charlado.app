@@ -79,5 +79,7 @@ final class CallAudio: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    func discard() { try? FileManager.default.removeItem(at: url) }
+
     deinit { try? FileManager.default.removeItem(at: url) }
 }

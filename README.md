@@ -44,7 +44,7 @@ La transcripción se realiza en el Mac con el modelo de Apple. Charlado usa arch
 
 ## Desarrollo
 
-`./build.sh /ruta/Charlado.app` permite compilar en una ubicación distinta e incluye una comprobación de limpieza de texto. Para usar una identidad de firma propia, establece `CHARLADO_SIGN_IDENTITY` al ejecutar el script. macOS puede volver a solicitar permisos después de reemplazar una compilación con firma ad hoc.
+`./build.sh /ruta/Charlado.app` permite compilar en una ubicación distinta e incluye las comprobaciones (`--check`). Descarga y verifica por SHA-256 sherpa-onnx y los modelos de hablantes con `AppStore/fetch-sherpa.sh`. Para probar con una grabación: `Charlado --meeting-test es grabacion.wav` imprime la transcripción con hablantes, y `Charlado --diarize-test grabacion.wav` imprime los turnos en formato RTTM. Licencias de terceros en `ThirdPartyNotices.txt`. Para usar una identidad de firma propia, establece `CHARLADO_SIGN_IDENTITY` al ejecutar el script. macOS puede volver a solicitar permisos después de reemplazar una compilación con firma ad hoc.
 
 ### Versión de la Mac App Store
 
@@ -95,9 +95,24 @@ Para grabaciones de un solo idioma puedes elegir el modelo de macOS directamente
    menú o desde el indicador flotante. El indicador muestra la duración, las
    marcas y el nivel del micrófono. Con Reducir movimiento activo, el medidor es fijo.
 4. Pulsa **Terminar reunión**. La biblioteca guarda la transcripción con marcas de
-   tiempo, y permite añadir notas, exportar Markdown o usar **Copiar para IA**.
-   En llamadas las etiquetas **Micrófono** y **Llamada** identifican la fuente
-   de audio. La etiqueta **Llamada** agrupa a los participantes remotos.
+   tiempo, y permite añadir notas, exportar el acta en **PDF** o Markdown, o usar
+   **Copiar para IA**.
+
+### Quién habla
+
+Al terminar la reunión, Charlado separa la transcripción por voz: **Persona 1, 2…**
+en reuniones presenciales y, en llamadas, **Sala 1, 2…** (micrófono) y **Remoto 1, 2…**
+(audio de la llamada), así las voces de la sala y las remotas nunca se mezclan. En la
+biblioteca, **Hablantes…** permite cambiar «Persona 1» por «Diana»; el nombre se aplica
+a la transcripción, a los responsables de **Decisiones y tareas**, a las exportaciones
+y al MCP. Si alguien se compromete en primera persona («yo me encargo…»), el borrador
+lo pone como responsable.
+
+Se hace en el Mac con sherpa-onnx (pyannote segmentation-3.0 y 3D-Speaker CAM++),
+sin red. El audio temporal se borra en cuanto terminan la transcripción y la separación
+por hablantes, y la app lo avisa. Se puede desactivar con **Reconocer quién habla en las
+reuniones** en la ventana de Charlado. Las reuniones grabadas antes de esta versión no
+tienen audio guardado y no se pueden separar después.
 
 Charlado guarda las notas y transcripciones en
 `~/Library/Application Support/Charlado/Meetings`. La app elimina los archivos

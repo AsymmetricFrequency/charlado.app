@@ -25,7 +25,7 @@ enum MeetingDraft {
         let text: String
         @Guide(description: "Exact contiguous quote from the indexed source that supports this item.")
         let evidence: String
-        @Guide(description: "Verbatim owner explicitly assigned in the evidence, or an empty string.")
+        @Guide(description: "Verbatim owner explicitly assigned in the evidence. If the speaker commits in the first person (I will, yo me encargo, lo hago yo), the speaker label shown in parentheses before the source. Otherwise an empty string.")
         let owner: String
         @Guide(description: "Verbatim due date or relative deadline explicitly stated in the evidence, or an empty string.")
         let due: String
@@ -92,7 +92,8 @@ enum MeetingDraft {
                     batch = []
                     size = 0
                 }
-                batch.append(TranscriptSegment(seconds: segment.seconds, text: text, source: segment.source))
+                batch.append(TranscriptSegment(seconds: segment.seconds, text: text, source: segment.source,
+                                               speaker: segment.speaker))
                 size += text.count
             }
         }
@@ -111,7 +112,9 @@ enum MeetingDraft {
             deadline only if explicitly stated in that same quote. Copy both verbatim. Keep relative
             dates as spoken. Return no items if none are supported.
             """)
-        let source = segments.enumerated().map { "[\($0.offset)] \($0.element.text)" }.joined(separator: "\n")
+        let source = segments.enumerated().map { index, segment in
+            "[\(index)] " + (segment.speaker.map { "(\(SpeakerLabels.defaultName($0))) " } ?? "") + segment.text
+        }.joined(separator: "\n")
         do {
             let result = try await session.respond(to: "Meeting transcript excerpt:\n" + source,
                                                    generating: Extraction.self)
@@ -128,8 +131,14 @@ enum MeetingDraft {
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !evidence.isEmpty, !text.isEmpty,
               source.text.range(of: evidence, options: .caseInsensitive) != nil else { return nil }
+        // The speaker owns an item only when the quote is a first-person commitment.
+        let speaker = source.speaker.map(SpeakerLabels.defaultName)
+        let owner = item.owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstPerson = capture(#"\b(?:yo|me|lo hago|I|I'll|I'm|I will)\b"#, in: source.text) != nil
         return Point(kind: item.kind, minute: MeetingNote.timestamp(source.seconds), text: text,
-                     owner: explicitValue(item.owner, in: evidence), due: explicitValue(item.due, in: evidence))
+                     owner: firstPerson && owner.caseInsensitiveCompare(speaker ?? "") == .orderedSame ? speaker :
+                        explicitValue(owner, in: evidence),
+                     due: explicitValue(item.due, in: evidence))
     }
 
     private static func explicitValue(_ value: String, in evidence: String) -> String? {
@@ -147,16 +156,21 @@ enum MeetingDraft {
                 let owner = capture(
                     #"^([\p{L}][\p{L}.'-]*(?: +[\p{L}][\p{L}.'-]*)?) +(se encarga de|se compromete a|queda a cargo de|will take care of|is responsible for)\b"#,
                     in: text, group: 1)
+                // A first-person commitment belongs to whoever said it, when diarization knows who that was.
+                let selfOwned = segment.speaker != nil && capture(
+                    #"^(?:yo +)?(?:me encargo de|me comprometo a|lo hago yo|yo lo hago|I'll take care of|I will take care of|I'm responsible for)\b"#,
+                    in: text) != nil
+                let speakerOwner = selfOwned ? segment.speaker.map(SpeakerLabels.defaultName) : nil
                 let decision = capture(#"^(?:se decidió|acordamos|queda aprobado|we decided|we agreed)\b"#,
                                        in: text) != nil
-                let task = owner != nil || capture(#"^(?:tarea|pendiente|action item|task) *:"#,
+                let task = owner != nil || speakerOwner != nil || capture(#"^(?:tarea|pendiente|action item|task) *:"#,
                                                    in: text) != nil
                 guard decision || task else { return nil }
                 let due = capture(
                     #"\b(?:para|antes de|by|before|due) +(hoy|mañana|el (?:lunes|martes|miércoles|jueves|viernes|sábado|domingo)|today|tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|[0-9]{4}-[0-9]{2}-[0-9]{2})\b"#,
                     in: text, group: 1)
                 return Point(kind: decision ? .decision : .task, minute: MeetingNote.timestamp(segment.seconds),
-                             text: text, owner: owner, due: due)
+                             text: text, owner: owner ?? speakerOwner, due: due)
             }
         }
     }

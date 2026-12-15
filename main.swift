@@ -233,7 +233,9 @@ enum LocalSpeech {
         defer { try? FileManager.default.removeItem(at: paddedURL) }
         try appendTrailingSilence(from: url, to: paddedURL)
         let audio = try AVAudioFile(forReading: paddedURL)
-        let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+        // Word timings let meeting transcripts be split where the speaker changes.
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
+                                            attributeOptions: [.audioTimeRange])
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         if !terms.isEmpty {
             let context = AnalysisContext()
@@ -277,7 +279,18 @@ enum LocalSpeech {
         var segments: [TranscriptSegment] = []
         for try await result in transcriber.results where result.isFinal {
             let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { segments.append(TranscriptSegment(seconds: result.range.start.seconds, text: text)) }
+            guard !text.isEmpty else { continue }
+            var words: [TimedWord] = []
+            for run in result.text.runs {
+                let piece = String(result.text[run.range].characters)
+                if let range = run.audioTimeRange, range.duration.seconds.isFinite {
+                    words.append(TimedWord(start: range.start.seconds, end: range.end.seconds, text: piece))
+                } else if let last = words.popLast() {
+                    words.append(TimedWord(start: last.start, end: last.end, text: last.text + piece))
+                }
+            }
+            segments.append(TranscriptSegment(seconds: result.range.start.seconds, text: text,
+                                              end: result.range.end.seconds, words: words))
         }
         return segments
     }
@@ -365,7 +378,33 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             capture = nil
         }
 
+        /// Deletes the temporary microphone and call audio as soon as transcription and diarization are done.
+        func discardAudio() {
+            try? FileManager.default.removeItem(at: url)
+            callAudio?.discard()
+        }
+
         deinit { try? FileManager.default.removeItem(at: url) }
+    }
+
+    @objc private func showAbout() {
+        let credits = L("""
+        Dictado y reuniones 100 % en tu Mac.
+        Incluye whisper.cpp y ONNX Runtime (MIT), sherpa-onnx (Apache 2.0), pyannote segmentation-3.0 \
+        (MIT, © CNRS) y 3D-Speaker CAM++ (Apache 2.0). Licencias completas en ThirdPartyNotices.txt, dentro de la app.
+        """, """
+        Dictation and meetings, entirely on your Mac.
+        Includes whisper.cpp and ONNX Runtime (MIT), sherpa-onnx (Apache 2.0), pyannote segmentation-3.0 \
+        (MIT, © CNRS) and 3D-Speaker CAM++ (Apache 2.0). Full licenses in ThirdPartyNotices.txt inside the app.
+        """)
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(string: credits, attributes: [.font: NSFont.systemFont(ofSize: 11)])
+        ])
+    }
+
+    @objc private func toggleSpeakers(_ sender: NSButton) {
+        SpeakerDiarizer.isEnabled = sender.state == .on
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -385,6 +424,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         menu.addItem(NSMenuItem(title: L("Copiar último dictado", "Copy last dictation"), action: #selector(copyLast), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: L("Corregir último dictado…", "Correct last dictation…"), action: #selector(correctLast), keyEquivalent: ""))
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: L("Acerca de Charlado", "About Charlado"), action: #selector(showAbout), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: L("Salir", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != nil { item.target = self }
         menu.items.last?.target = NSApp
@@ -473,6 +513,11 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 NSButton(title: L("Grabar llamada…", "Record call…"), target: self, action: #selector(startCallMeeting))
             ])
             meetingActions.spacing = 12
+            let speakers = NSButton(checkboxWithTitle: L("Reconocer quién habla en las reuniones", "Tell meeting speakers apart"),
+                                    target: self, action: #selector(toggleSpeakers))
+            speakers.state = SpeakerDiarizer.isEnabled ? .on : .off
+            speakers.toolTip = L("Se hace en tu Mac. El audio se borra al terminar.", "Runs on your Mac. The audio is deleted when done.")
+            speakers.isHidden = !SpeakerDiarizer.isAvailable
             let utilities = NSStackView(views: [
                 NSButton(title: L("Vocabulario…", "Vocabulary…"), target: self, action: #selector(editVocabulary)),
                 NSButton(title: L("Conexiones MCP…", "MCP connections…"), target: self, action: #selector(openConnections)),
@@ -480,13 +525,14 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             ])
             utilities.spacing = 10
             let stack = NSStackView(views: [header, instructions, shortcut, divider, languageRow,
-                                            setupStatus, fnStatus, actions, meetingActions, utilities, testResult])
+                                            setupStatus, fnStatus, actions, meetingActions, speakers, utilities, testResult])
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.spacing = 16
             stack.translatesAutoresizingMaskIntoConstraints = false
 
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 520),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480,
+                                                      height: SpeakerDiarizer.isAvailable ? 554 : 520),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Charlado"
             window.appearance = NSAppearance(named: .aqua)
@@ -1022,14 +1068,29 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 let callOffset = await recording.callAudio?.stop()
                 var segments: [TranscriptSegment] = []
                 var warnings: [String] = []
+                let identifySpeakers = recording.isMeeting && SpeakerDiarizer.isEnabled && SpeakerDiarizer.isAvailable
+                // Diarization reads the same temporary audio right after transcription; it's deleted afterwards.
+                func speakers(_ url: URL, _ found: [TranscriptSegment], prefix: String) async -> [TranscriptSegment] {
+                    guard identifySpeakers, !found.isEmpty else { return found }
+                    self.show(L("Identificando quién habla… el audio se borra al terminar",
+                                "Identifying who's speaking… the audio is deleted when done"), icon: "…")
+                    do {
+                        let turns = try await Task.detached(priority: .userInitiated) {
+                            try SpeakerDiarizer.diarize(url)
+                        }.value
+                        return SpeakerAssignment.assign(found, turns: turns, prefix: prefix)
+                    } catch {
+                        warnings.append(L("No se pudo identificar a los hablantes.", "Couldn't identify the speakers."))
+                        return found
+                    }
+                }
                 if recording.captureOutcome == .recorded {
                     if recording.callAudio == nil {
-                        segments = try await transcribe(recording.url)
+                        segments = await speakers(recording.url, try await transcribe(recording.url), prefix: "P")
                     } else {
                         do {
-                            segments = try await transcribe(recording.url).map {
-                                TranscriptSegment(seconds: $0.seconds, text: $0.text, source: L("Micrófono", "Microphone"))
-                            }
+                            segments = await speakers(recording.url, try await transcribe(recording.url), prefix: "S")
+                                .map { $0.placed(after: 0, source: L("Micrófono", "Microphone")) }
                         } catch { warnings.append(L("No se pudo transcribir el micrófono.", "Couldn't transcribe the microphone.")) }
                     }
                 } else {
@@ -1038,9 +1099,8 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 if let call = recording.callAudio {
                     if let offset = callOffset {
                         do {
-                            let remote = try await transcribe(call.url).map {
-                                TranscriptSegment(seconds: $0.seconds + offset, text: $0.text, source: L("Llamada", "Call"))
-                            }
+                            let remote = await speakers(call.url, try await transcribe(call.url), prefix: "R")
+                                .map { $0.placed(after: offset, source: L("Llamada", "Call")) }
                             if remote.isEmpty { warnings.append(L("El audio de la llamada no produjo texto.", "The call audio produced no text.")) }
                             segments += remote
                         } catch { warnings.append(L("No se pudo transcribir el audio de la llamada.", "Couldn't transcribe the call audio.")) }
@@ -1048,6 +1108,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                     if call.incomplete { warnings.append(L("La captura de la llamada se interrumpió.", "The call capture was interrupted.")) }
                     segments.sort { $0.seconds < $1.seconds }
                 }
+                if recording.isMeeting { recording.discardAudio() }
                 guard self.session === recording else { return }
                 segments = PersonalVocabulary.apply(terms, to: segments)
                 if recording.isMeeting, !segments.isEmpty {
@@ -1069,7 +1130,7 @@ final class Dictation: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                         }
                     }
                     self.resetRecording(recording)
-                    self.show(L("Reunión guardada", "Meeting saved"))
+                    self.show(L("Reunión guardada · audio borrado", "Meeting saved · audio deleted"))
                     self.library.open(selecting: note.id)
                     self.library.showDraft()
                 } else {
@@ -1171,7 +1232,63 @@ if CommandLine.arguments.dropFirst() == ["--check"] {
                                                 after: "Haz deploy y revisa pull request.",
                                                 existing: []) == ["deploy", "pull"])
     try MeetingMCP.check()
-    print("Limpieza de texto y acceso de reuniones verificados")
+
+    // Speakers: numbered by first appearance, assigned by overlap, split on word timings.
+    let turns = [SpeakerTurn(start: 0, end: 5, speaker: 7), SpeakerTurn(start: 5, end: 10, speaker: 3),
+                 SpeakerTurn(start: 10, end: 14, speaker: 7)]
+    let plain = SpeakerAssignment.assign([TranscriptSegment(seconds: 0.2, text: "Hola", end: 4),
+                                          TranscriptSegment(seconds: 5.5, text: "Buenas", end: 9)],
+                                         turns: turns, prefix: "P")
+    precondition(plain.map(\.speaker) == ["P1", "P2"])
+    let words = [("Sí,", 3.0), (" claro.", 3.6), (" Yo", 5.2), (" eh", 5.6), (" lo", 6.0), (" llamo", 6.3), (" mañana.", 6.8),
+                 (" Vale", 10.4)].map { TimedWord(start: $0.1, end: $0.1 + 0.35, text: $0.0) }
+    let split = SpeakerAssignment.assign([TranscriptSegment(seconds: 3, text: "Sí, claro. Yo eh lo llamo mañana. Vale",
+                                                            end: 10.8, words: words)], turns: turns, prefix: "S")
+    precondition(split.map(\.speaker) == ["S1", "S2"] && split[1].text == "Yo eh lo llamo mañana. Vale")
+    precondition(split[0].text == "Sí, claro." && split[1].seconds == 5.2)
+    precondition(SpeakerAssignment.assign(plain, turns: [], prefix: "P").map(\.speaker) == ["P1", "P2"])
+    let late = [("Propongo", 1.0), (" decidir.", 2.0), (" Me", 4.6), (" parece", 5.3), (" bien.", 5.8)]
+        .map { TimedWord(start: $0.1, end: $0.1 + 0.3, text: $0.0) }
+    let snapped = SpeakerAssignment.assign([TranscriptSegment(seconds: 1, text: "", end: 6.1, words: late)],
+                                           turns: turns, prefix: "P")
+    precondition(snapped.map(\.text) == ["Propongo decidir.", "Me parece bien."])
+    precondition(SpeakerLabels.ordered(["R1", "P10", "P2", "S1"]) == ["P2", "P10", "R1", "S1"])
+
+    var named = MeetingNote(id: UUID(), date: Date(), title: "Hablantes", language: "Español", markers: [],
+                            segments: [TranscriptSegment(seconds: 1, text: "Yo me encargo de llamar al contador.",
+                                                         speaker: "P1"),
+                                       TranscriptSegment(seconds: 9, text: "Perfecto.", speaker: "P10")], notes: "")
+    named.draft = "- **00:01** Llamar al contador\n  Responsable: Persona 1 · Persona 10"
+    named.editedTranscript = "**00:01** **Persona 1:** Yo me encargo."
+    named.rename("P1", to: "  Diana  ")
+    precondition(named.speakerName("P1") == "Diana" && named.speakerName("P10") == L("Persona 10", "Person 10"))
+    precondition(named.draft == "- **00:01** Llamar al contador\n  Responsable: Diana · Persona 10" || !UILanguage.isSpanish)
+    precondition(named.editedTranscript == "**00:01** **Diana:** Yo me encargo." || !UILanguage.isSpanish)
+    named.editedTranscript = nil
+    precondition(named.transcriptText.hasPrefix("**00:01** **Diana:** Yo me encargo"))
+    precondition(named.markdown.contains(L("Participantes: Diana, Persona 10", "Participants: Diana, Person 10")))
+    named.rename("P1", to: "")
+    precondition(named.speakerNames == nil)
+    let decoded = try JSONDecoder().decode(MeetingNote.self, from: JSONEncoder().encode(named))
+    precondition(decoded.segments.map(\.speaker) == ["P1", "P10"] && decoded.segments[0].words.isEmpty)
+    let legacy = #"{"seconds":3,"text":"Antes","source":"Llamada"}"#
+    precondition(try! JSONDecoder().decode(TranscriptSegment.self, from: Data(legacy.utf8)).speaker == nil)
+
+    let spoken = TranscriptSegment(seconds: 61, text: "Yo me encargo de llamar al contador para mañana.", speaker: "P2")
+    let own = MeetingDraft.fallback([spoken])
+    precondition(own.count == 1 && own[0].owner == SpeakerLabels.defaultName("P2") && own[0].due == "mañana")
+    let claimed = MeetingDraft.Candidate(kind: .task, sourceIndex: 0, text: "Llamar al contador", evidence: "llamar al contador",
+                                         owner: SpeakerLabels.defaultName("P2"), due: "")
+    precondition(MeetingDraft.grounded(claimed, in: [spoken])?.owner == SpeakerLabels.defaultName("P2"))
+    precondition(MeetingDraft.grounded(claimed, in: [source])?.owner == nil)
+    let statement = TranscriptSegment(seconds: 70, text: "Hay dos facturas pendientes.", speaker: "P2")
+    let attributed = MeetingDraft.Candidate(kind: .task, sourceIndex: 0, text: "Pagar facturas", evidence: "dos facturas",
+                                            owner: SpeakerLabels.defaultName("P2"), due: "")
+    precondition(MeetingDraft.grounded(attributed, in: [statement])?.owner == nil)
+
+    let pdf = MeetingPDF.data(for: named)
+    precondition(pdf.starts(with: Data("%PDF".utf8)) && pdf.count > 1_000)
+    print("Limpieza de texto, hablantes y acceso de reuniones verificados")
 } else if CommandLine.arguments.dropFirst() == ["--draft-test"] {
     Task {
         let sample = [
@@ -1187,6 +1304,60 @@ if CommandLine.arguments.dropFirst() == ["--check"] {
 } else if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--store-screenshots" {
     try StoreScreenshots.render(to: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true),
                                 setup: { Dictation().readySetupWindow(status: $0, test: $1) })
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diarize-test" {
+    // Prints RTTM lines (start, duration, speaker) so the bundled engine can be scored against a reference.
+    let audio = URL(fileURLWithPath: CommandLine.arguments[2])
+    let started = Date()
+    let turns = try SpeakerDiarizer.diarize(audio)
+    for turn in turns {
+        print(String(format: "SPEAKER %@ 1 %.3f %.3f <NA> <NA> S%d <NA> <NA>",
+                     audio.deletingPathExtension().lastPathComponent, turn.start, turn.end - turn.start, turn.speaker))
+    }
+    fputs(String(format: "%.2fs\n", Date().timeIntervalSince(started)), stderr)
+} else if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--meeting-test",
+          let language = DictationLanguage(rawValue: CommandLine.arguments[2]) {
+    // Transcribes and diarizes a recording like a finished meeting and prints the transcript with speakers.
+    let audio = URL(fileURLWithPath: CommandLine.arguments[3])
+    Task {
+        do {
+            let found: [TranscriptSegment]
+            if language == .mixed {
+                found = try await MixedSpeech.transcribe(audio, terms: [])
+            } else {
+                found = try await LocalSpeech.transcribe(audio, locale: try await LocalSpeech.prepare(language))
+            }
+            let turns = try SpeakerDiarizer.diarize(audio)
+            let note = MeetingNote(id: UUID(), date: Date(), title: "Prueba", language: language.title, markers: [],
+                                   segments: SpeakerAssignment.assign(found, turns: turns, prefix: "P"), notes: "")
+            print(note.transcriptText)
+            exit(0)
+        } catch {
+            fputs("\(error)\n", stderr)
+            exit(1)
+        }
+    }
+    dispatchMain()
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--pdf-test" {
+    var sample = MeetingNote(id: UUID(), date: Date(), title: L("Reunión de cierre de mes", "Month-end meeting"),
+                             language: "Español", markers: [62],
+                             segments: [
+                                TranscriptSegment(seconds: 4, text: "Buenos días, empecemos con las cuentas del mes.", speaker: "P1"),
+                                TranscriptSegment(seconds: 21, text: "Hay dos facturas pendientes de pago.", speaker: "P2"),
+                                TranscriptSegment(seconds: 62, text: "Yo me encargo de llamar al contador mañana.", speaker: "P3")
+                             ], notes: L("Revisar el aumento del proveedor.", "Review the supplier increase."))
+    let output = URL(fileURLWithPath: CommandLine.arguments[2])
+    Task {
+        let draft = await MeetingDraft.generate(from: sample.segments)
+        DispatchQueue.main.async {
+            sample.draft = draft
+            sample.rename("P1", to: "Iván")
+            sample.rename("P2", to: "Diana")
+            do { try MeetingPDF.data(for: sample).write(to: output) } catch { exit(1) }
+            exit(0)
+        }
+    }
+    // dispatchMain() would drain the main queue off the main thread; AppKit text layout needs the real one.
+    RunLoop.main.run()
 } else if CommandLine.arguments.dropFirst() == ["--mcp"] {
     MeetingMCP.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--iconset" {

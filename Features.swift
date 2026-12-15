@@ -1,10 +1,131 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 struct TranscriptSegment: Codable {
     let seconds: Double
     let text: String
     var source: String? = nil
+    /// Speaker key from diarization: "P1" (single microphone), "S1" (room side of a call) or "R1" (remote side).
+    var speaker: String? = nil
+    var end: Double? = nil
+    /// Word timings from the recognizer, used only while assigning speakers; never saved.
+    var words: [TimedWord] = []
+
+    private enum CodingKeys: String, CodingKey { case seconds, text, source, speaker, end }
+}
+
+extension TranscriptSegment {
+    /// The same segment moved `offset` seconds later on the meeting timeline and tagged with its audio source.
+    func placed(after offset: Double, source: String?) -> TranscriptSegment {
+        TranscriptSegment(seconds: seconds + offset, text: text, source: source, speaker: speaker,
+                          end: end.map { $0 + offset },
+                          words: words.map { TimedWord(start: $0.start + offset, end: $0.end + offset, text: $0.text) })
+    }
+}
+
+struct TimedWord {
+    let start: Double
+    let end: Double
+    let text: String
+}
+
+struct SpeakerTurn {
+    let start: Double
+    let end: Double
+    let speaker: Int
+}
+
+enum SpeakerLabels {
+    static func defaultName(_ key: String) -> String {
+        let number = key.dropFirst()
+        switch key.first {
+        case "S": return L("Sala \(number)", "Room \(number)")
+        case "R": return L("Remoto \(number)", "Remote \(number)")
+        default: return L("Persona \(number)", "Person \(number)")
+        }
+    }
+
+    /// Sort keys as P1, P2 … P10, then room and remote speakers.
+    static func ordered(_ keys: some Sequence<String>) -> [String] {
+        Set(keys).sorted { ($0.first ?? " ", Int($0.dropFirst()) ?? 0) < ($1.first ?? " ", Int($1.dropFirst()) ?? 0) }
+    }
+}
+
+/// Gives each transcript segment the diarized speaker it overlaps most. Segments with word timings are split
+/// where the speaker changes, so a quick exchange inside one recognizer result is still attributed correctly.
+enum SpeakerAssignment {
+    static func assign(_ segments: [TranscriptSegment], turns: [SpeakerTurn], prefix: String) -> [TranscriptSegment] {
+        guard !turns.isEmpty else { return segments }
+        var numbers: [Int: Int] = [:]
+        for turn in turns.sorted(by: { $0.start < $1.start }) where numbers[turn.speaker] == nil {
+            numbers[turn.speaker] = numbers.count + 1
+        }
+        func key(_ start: Double, _ end: Double) -> String? {
+            var overlap: [Int: Double] = [:]
+            for turn in turns {
+                let shared = min(end, turn.end) - max(start, turn.start)
+                if shared > 0 { overlap[turn.speaker, default: 0] += shared }
+            }
+            let speaker = overlap.max { $0.value < $1.value }?.key ?? turns
+                .map { ($0.speaker, max($0.start - end, start - $0.end)) }
+                .filter { $0.1 < 2 }
+                .min { $0.1 < $1.1 }?.0
+            return speaker.flatMap { numbers[$0] }.map { prefix + String($0) }
+        }
+        return segments.enumerated().flatMap { index, segment -> [TranscriptSegment] in
+            let next = segments.indices.contains(index + 1) ? segments[index + 1].seconds : segment.seconds + 6
+            let end = max(segment.end ?? min(next, segment.seconds + 30), segment.seconds + 0.5)
+            guard segment.words.count > 1 else {
+                var copy = segment
+                copy.speaker = key(segment.seconds, end)
+                copy.end = segment.end ?? end
+                return [copy]
+            }
+            var runs: [(speaker: String?, words: [TimedWord])] = []
+            for word in segment.words {
+                let speaker = key(word.start, max(word.end, word.start + 0.05))
+                if let last = runs.last, last.speaker == speaker {
+                    runs[runs.count - 1].words.append(word)
+                } else {
+                    runs.append((speaker, [word]))
+                }
+            }
+            // A lone word attributed to someone else is usually a misplaced boundary: keep it with its neighbors.
+            var merged: [(speaker: String?, words: [TimedWord])] = []
+            for run in runs {
+                if let last = merged.last, last.speaker == run.speaker || run.words.count == 1 {
+                    merged[merged.count - 1].words += run.words
+                } else if merged.count == 1, merged[0].words.count == 1 {
+                    merged[0] = (run.speaker, merged[0].words + run.words)
+                } else {
+                    merged.append(run)
+                }
+            }
+            // Voice boundaries land a word early or late; snap them to a nearby sentence end.
+            func endsSentence(_ word: TimedWord) -> Bool {
+                word.text.trimmingCharacters(in: .whitespaces).last.map { ".?!…".contains($0) } ?? false
+            }
+            for index in merged.indices.dropFirst() {
+                let previous = merged[index - 1].words
+                let current = merged[index].words
+                guard let last = previous.last, !endsSentence(last) else { continue }
+                if let stop = previous.dropLast().suffix(2).lastIndex(where: endsSentence), previous.count - stop - 1 < current.count {
+                    merged[index].words = Array(previous[(stop + 1)...]) + current
+                    merged[index - 1].words = Array(previous[...stop])
+                } else if let stop = current.prefix(2).firstIndex(where: endsSentence), stop + 1 < current.count {
+                    merged[index - 1].words = previous + current[...stop]
+                    merged[index].words = Array(current[(stop + 1)...])
+                }
+            }
+            return merged.map { run in
+                // Recognizer pieces carry their own spacing; join them as spoken and normalize the gaps.
+                let text = run.words.map(\.text).joined().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                return TranscriptSegment(seconds: run.words[0].start, text: text, source: segment.source,
+                                         speaker: run.speaker, end: run.words.last?.end)
+            }.filter { !$0.text.isEmpty }
+        }
+    }
 }
 
 enum CharladoFiles {
@@ -128,7 +249,8 @@ enum PersonalVocabulary {
                     result.replaceCharacters(in: match.range, with: spelling)
                 }
             }
-            return TranscriptSegment(seconds: segment.seconds, text: String(result), source: segment.source)
+            return TranscriptSegment(seconds: segment.seconds, text: String(result), source: segment.source,
+                                     speaker: segment.speaker, end: segment.end)
         }
     }
 }
@@ -178,7 +300,8 @@ enum MixedSpeech {
         let result = try JSONDecoder().decode(Output.self, from: Data(contentsOf: output.appendingPathExtension("json")))
         return result.transcription.compactMap {
             let text = clean($0.text)
-            return text.isEmpty ? nil : TranscriptSegment(seconds: $0.offsets.from / 1000, text: text)
+            return text.isEmpty ? nil : TranscriptSegment(seconds: $0.offsets.from / 1000, text: text,
+                                                          end: $0.offsets.to / 1000)
         }
         #endif
     }
@@ -202,7 +325,7 @@ enum MixedSpeech {
 
     private struct Output: Decodable {
         struct Segment: Decodable {
-            struct Offsets: Decodable { let from: Double }
+            struct Offsets: Decodable { let from: Double; let to: Double }
             let offsets: Offsets
             let text: String
         }
@@ -221,23 +344,51 @@ struct MeetingNote: Codable {
     var captureWarning: String? = nil
     var editedTranscript: String? = nil
     var draft: String? = nil
+    var speakerNames: [String: String]? = nil
+
+    var speakers: [String] { SpeakerLabels.ordered(segments.compactMap(\.speaker)) }
+
+    func speakerName(_ key: String) -> String {
+        speakerNames?[key].flatMap { $0.isEmpty ? nil : $0 } ?? SpeakerLabels.defaultName(key)
+    }
 
     var transcriptText: String {
         editedTranscript ?? segments.map {
-            let speaker = $0.source.map { " **\($0):**" } ?? ""
+            let label = $0.speaker.map(speakerName) ?? $0.source
+            let speaker = label.map { " **\($0):**" } ?? ""
             return "**\(Self.timestamp($0.seconds))**\(speaker) \($0.text)"
         }.joined(separator: "\n\n")
+    }
+
+    /// Renames a speaker everywhere the old name was already written out: edited transcript and draft.
+    mutating func rename(_ key: String, to name: String) {
+        let old = speakerName(key)
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "\n", with: " ")
+        var names = speakerNames ?? [:]
+        names[key] = clean.isEmpty || clean == SpeakerLabels.defaultName(key) ? nil : clean
+        speakerNames = names.isEmpty ? nil : names
+        let new = speakerName(key)
+        guard old != new else { return }
+        editedTranscript = editedTranscript?.replacingOccurrences(of: "**\(old):**", with: "**\(new):**")
+        if let draft {
+            let pattern = "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: old) + "(?![\\p{L}\\p{N}])"
+            self.draft = draft.replacingOccurrences(of: pattern, with: NSRegularExpression.escapedTemplate(for: new),
+                                                    options: .regularExpression)
+        }
     }
 
     var markdown: String {
         let points = markers.map { "- \(Self.timestamp($0))" }.joined(separator: "\n")
         let warning = captureWarning.map { "\n> \($0)\n" } ?? ""
         let draftSection = draft.map { L("## Borrador de la reunión\n\n", "## Meeting draft\n\n") + $0 + "\n\n" } ?? ""
+        let attendees = speakers.isEmpty ? "" :
+            "\n" + L("Participantes: ", "Participants: ") + speakers.map(speakerName).joined(separator: ", ") + "\n"
         return """
         # \(title)
 
         \(date.formatted(date: .abbreviated, time: .shortened)) · \(language)
-        \(warning)
+        \(attendees)\(warning)
         \(draftSection)## \(L("Notas de la reunión", "Meeting notes"))
 
         \(notes)
@@ -361,6 +512,7 @@ final class MeetingLibrary: NSObject {
     private let accessStatus = NSTextField(labelWithString: "")
     private var selectionActions: [NSButton] = []
     private lazy var share = NSButton(title: L("Compartir con MCP", "Share with MCP"), target: self, action: #selector(toggleShare))
+    private lazy var speakersButton = NSButton(title: L("Hablantes…", "Speakers…"), target: self, action: #selector(showSpeakers))
     private var entries: [MeetingNote] = []
     private let transcriptStyler = TranscriptStyler(font: .systemFont(ofSize: 14))
 
@@ -417,11 +569,12 @@ final class MeetingLibrary: NSObject {
             NSButton(title: L("Decisiones y tareas…", "Decisions and tasks…"), target: self, action: #selector(showDraft)),
             NSButton(title: L("Guardar cambios", "Save changes"), target: self, action: #selector(save)),
             NSButton(title: L("Copiar para IA", "Copy for AI"), target: self, action: #selector(copyMeeting)),
-            NSButton(title: L("Exportar Markdown", "Export Markdown"), target: self, action: #selector(exportMarkdown))
+            NSButton(title: L("Exportar PDF", "Export PDF"), target: self, action: #selector(exportPDF)),
+            NSButton(title: L("Exportar .md", "Export .md"), target: self, action: #selector(exportMarkdown))
         ]
         let actions = NSStackView(views: selectionActions)
         actions.spacing = 8
-        let sharing = NSStackView(views: [accessStatus, NSView(), share])
+        let sharing = NSStackView(views: [accessStatus, NSView(), speakersButton, share])
         sharing.alignment = .centerY
         let rows = NSStackView(views: [header, search, resultRow, picker, titleField, notesField, sharing, scroll, actions, message])
         rows.orientation = .vertical
@@ -530,6 +683,7 @@ final class MeetingLibrary: NSObject {
         accessStatus.stringValue = selected == nil ? L("SIN REUNIONES", "NO MEETINGS") :
             (shared ? L("ACCESO MCP · COMPARTIDA", "MCP ACCESS · SHARED") : L("ACCESO MCP · PRIVADA", "MCP ACCESS · PRIVATE"))
         for button in selectionActions + [share] { button.isEnabled = selected != nil }
+        speakersButton.isHidden = selected?.speakers.isEmpty ?? true
         titleField.isEditable = selected != nil
         notesField.isEditable = selected != nil
         let marks = selected?.markers.map(MeetingNote.timestamp).joined(separator: " · ") ?? ""
@@ -605,6 +759,66 @@ final class MeetingLibrary: NSObject {
         """)
         guard copyToClipboard(request + "\n\n" + note.markdown) else { return }
         message.stringValue = L("Reunión copiada. Puedes pegarla en ChatGPT o Claude", "Meeting copied. You can paste it into ChatGPT or Claude")
+    }
+
+    @objc private func showSpeakers() {
+        guard let note = edited, !note.speakers.isEmpty, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Hablantes", "Speakers")
+        alert.informativeText = L("""
+        Charlado separó las voces de esta reunión. Ponle nombre a cada una: se usará en la transcripción, en \
+        Decisiones y tareas y al exportar.
+        """, """
+        Charlado told the voices in this meeting apart. Name each one: the name is used in the transcript, \
+        in Decisions and tasks and when exporting.
+        """)
+        alert.addButton(withTitle: L("Guardar nombres", "Save names"))
+        alert.addButton(withTitle: L("Cancelar", "Cancel"))
+        let counts = Dictionary(note.segments.compactMap(\.speaker).map { ($0, 1) }, uniquingKeysWith: +)
+        let fields = note.speakers.map { key -> (String, NSTextField) in
+            let field = NSTextField(string: note.speakerNames?[key] ?? "")
+            field.placeholderString = SpeakerLabels.defaultName(key)
+            field.setAccessibilityLabel(L("Nombre para \(SpeakerLabels.defaultName(key))", "Name for \(SpeakerLabels.defaultName(key))"))
+            return (key, field)
+        }
+        let grid = NSGridView(views: fields.map { key, field in
+            let label = NSTextField(labelWithString: SpeakerLabels.defaultName(key) + " · " +
+                                    L("\(counts[key] ?? 0) fragmentos", "\(counts[key] ?? 0) passages"))
+            label.textColor = .secondaryLabelColor
+            return [label, field]
+        })
+        grid.column(at: 1).width = 220
+        grid.rowSpacing = 8
+        grid.frame = NSRect(x: 0, y: 0, width: 400, height: CGFloat(fields.count) * 30)
+        alert.accessoryView = grid
+        alert.window.initialFirstResponder = fields.first?.1
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            var updated = note
+            for (key, field) in fields { updated.rename(key, to: field.stringValue) }
+            do {
+                try updated.save(in: CharladoFiles.meetings)
+                if self.isShared(updated) { try updated.save(in: CharladoFiles.shared) }
+                self.open(selecting: updated.id)
+                self.message.stringValue = L("Nombres guardados", "Names saved")
+            } catch {
+                self.message.stringValue = L("No se pudieron guardar los nombres", "Couldn't save the names")
+            }
+        }
+    }
+
+    @objc private func exportPDF() {
+        guard let note = edited else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = note.title.replacingOccurrences(of: "/", with: "-") + ".pdf"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try MeetingPDF.data(for: note).write(to: url, options: .atomic)
+                self.message.stringValue = L("Acta exportada en PDF", "Minutes exported as PDF")
+            } catch { self.message.stringValue = L("No se pudo exportar el PDF", "Couldn't export the PDF") }
+        }
     }
 
     @objc private func exportMarkdown() {
